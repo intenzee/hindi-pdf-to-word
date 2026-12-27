@@ -214,6 +214,7 @@ def _stack(bs, width, top=None):
             nat = max(map(_tall, _spans(b))); new = max(.84 * nat, b.pitch - (y - b.top) / b.n); h -= (b.pitch - new) * b.n if new < b.pitch else 0
             if new < b.pitch: b.pitch = new; b.exact = b.exact or new < nat - .2
         b.before = 0 if y is None else min(400, max(0, b.top - y)); y = max(b.end, (y or 0) if b.top < (y or 0) else 0); total += h + b.before
+        if isinstance(b, Para) and b.n < len(b.lines): y = min(y, max(b.top + b.n * b.pitch, b.end - (len(b.lines) - b.n) * b.pitch))  # Word needs fewer lines: what follows keeps its place on the page
     return total
 
 

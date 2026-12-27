@@ -5,7 +5,7 @@ stored text is gibberish. One longest-match pass turns letters into Unicode, the
 signs typed out of spoken order (ि and the reph र्) are moved into place. Every step keeps
 track of which letter each piece came from, so bold or colour that changes in mid-word survives.
 """
-import re, unicodedata
+import functools, pathlib, re, unicodedata
 
 I, IM, REPH = "\ue001", "\ue003", "\ue002"  # placeholders for "f" (ि), "Ç" (िं) and "Z" (र्) until they are moved
 
@@ -201,6 +201,16 @@ def doubtful(text: str) -> bool:
     """Hindi that passes the quick check but has too few everyday words; worth checking against the page itself."""
     w = re.findall("[\u0900-\u0963]+", text)
     return len(w) > 60 and sum(x in _COMMON for x in w) / len(w) < .2
+
+
+def strange(text: str) -> bool:
+    """A page with only a few Hindi words, half of them in no word list: a slide or title whose hidden letters may be wrong."""
+    w = re.findall("[\u0900-\u0963]{2,}", text)
+    return 5 <= len(w) <= 60 and sum(x in _COMMON or x in _known() for x in w) / len(w) < .6
+
+
+@functools.lru_cache(1)
+def _known(): return frozenset(pathlib.Path(__file__).with_name("hindi_words.txt").read_text("utf8").split())
 
 
 def reads_well(text: str) -> bool:

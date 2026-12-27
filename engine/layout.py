@@ -667,6 +667,7 @@ def _paras(lines, left, right, ctx, depth=0):
             single = len(l.segs) == 1 and (len(p.segs) == 1 or marked)
             text0 = p.segs[1].x0 if marked else p.x0
             shift = l.x0 - (cur[1].x0 if len(cur) > 1 else text0); same = abs(shift) < l.size * .5 or len(cur) == 1 and (-90 < l.x0 - p.x0 < 60 and (l.x0 < p.x0 + 2 or _MARK.match(p.text) or abs(shift) < 60))
+            if pitch and not near and not depth and .68 * pitch < gap < 1.32 * pitch and p.size * .9 < gap < 3 * p.size and abs(p.x1 - edge) < 2 and abs(shift) < 2 and not re.search(r"[।.:;?!]\W*$", p.text): near = True  # uneven line spacing: a line set to the right edge and ending in mid-sentence goes on
             figures = depth and not re.search(r"[^\W\d_]", p.text + l.text)  # numbers under each other in a cell are not one sentence
             code = figures or p.text.endswith("___") or p.segs[0].spans[0].font == "Courier New" and not depth and p.x1 < right - 40
             restyled = _all_bold(p) != _all_bold(l) and not l.segs[0].spans[0].bold == p.segs[-1].spans[-1].bold and p.x1 < right - l.size

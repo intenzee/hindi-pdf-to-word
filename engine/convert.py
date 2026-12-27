@@ -30,7 +30,7 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
         if n > max_pages: raise CannotConvert("too_long", pages=n, limit=max_pages)
         try: kinds = layout.fonts_of(pdf.pages)
         except Exception as e: raise CannotConvert("broken") from e
-        img = pdfium.PdfDocument(data); out, warn, fixed, scans, old, hurt, odd, half = [], [], 0, [], [], [], [], []
+        img = pdfium.PdfDocument(data); out, warn, fixed, scans, old, hurt, odd, half, short = [], [], 0, [], [], [], [], [], []
         for i, page in enumerate(pdf.pages):
             used = [c for c in page.chars if c["text"].strip()]
             text = "".join(c["text"] for c in page.chars)
@@ -40,9 +40,15 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             elif sum(kinds[c["fontname"]] == "old_other" for c in used) > .2 * max(1, len(used)): old.append(i + 1)
             elif legacy.looks_damaged(text, 40 if any(kinds[c["fontname"]] == "legacy" for c in used) else 12): hurt.append(i + 1)
             elif big and not any(kinds[c["fontname"]] == "legacy" for c in used) and not legacy.reads_well(text): scans.append(i + 1)  # a scan with junk text hidden behind it
+            elif legacy.strange(text) and not any(kinds[c["fontname"]] == "legacy" for c in used): short.append((i + 1, text))
             elif legacy.doubtful(text) and not any(kinds[c["fontname"]] == "legacy" for c in used): odd.append((i + 1, text))
             if i + 1 not in scans and len(used) < 200 and scan.covered(page) > .3: half.append(i + 1)  # a typed heading over a pasted scan?
             fixed += any(kinds[c["fontname"]] == "legacy" for c in used)
+        for p, text in short[:3] if ocr.ready() else ():  # a few words, most of them unknown: compare with the page itself
+            try: words = ocr.words(np.asarray(img[p - 1].render(scale=3).to_pil().convert("L")), 3)
+            except ocr.TooSlow: break
+            a, b = (set(re.findall("[\u0900-\u0963]{2,}", t)) for t in (" ".join(w[0] for w in words if w[5] > 60), text))
+            if len(a) >= 4 and len(a & b) / len(a) < .6: hurt.append(p)
         if odd and ocr.ready():  # read one doubtful page as a picture and see whether its hidden text agrees
             p, text = odd[0]
             try: words = ocr.words(np.asarray(img[p - 1].render(scale=3).to_pil().convert("L")), 3)
@@ -73,7 +79,8 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             def again(*a):
                 try: return ocr.read(*a)
                 except ocr.TooSlow: return [], 0
-            mended = glyphs.mend({p: pdf.pages[p - 1] for p in typed if p in hurt}, {p: words for p, words, sure in got if sure >= 55}, lambda places: glyphs.second_look(places, shots.get, again)) if typed else ()  # typed pages: only the letters are wrong
+            try: mended = glyphs.mend({p: pdf.pages[p - 1] for p in typed if p in hurt}, {p: words for p, words, sure in got if sure >= 55}, lambda places: glyphs.second_look(places, shots.get, again)) if typed else ()  # typed pages: only the letters are wrong
+            except (ValueError, KeyError, IndexError, TypeError, ZeroDivisionError): mended = ()  # then those pages are read as pictures
             if mended: hurt = [p for p in hurt if p not in mended]; got = [g for g in got if g[0] not in mended]; kinds = layout.fonts_of(pdf.pages)
             on = lambda p: [c for c in pdf.pages[p - 1].chars if c["text"].strip()]
             low = {p for p, words, sure in got if p in hurt and p not in slow and sum(any(w["x0"] - 2 < c["x0"] < w["x1"] + 2 and w["top"] - 4 < (c["top"] + c["bottom"]) / 2 < w["bottom"] + 4 for w in words) for c in on(p)) < .6 * len(on(p))}  # the reader missed much of the page: a misspelt line beats a lost one

@@ -154,3 +154,22 @@ def test_one_odd_page_does_not_lose_the_file(monkeypatch):
 
 
 def test_two_lines_in_one_place_one_without_a_colour(): assert layout._join([(10, 90, 50, 1, None), (10, 90, 50, 1, "FF0000")])
+
+
+def test_raised_three_is_not_a_number():
+    from engine import glyphs
+    assert glyphs._figure("m³") is None and glyphs._figure("१२") == "12"
+
+
+def test_strange_words_on_a_slide():
+    assert legacy.strange("URN जनयेि होने के फाद print रे रे कपय ऩय स्लरक कये")
+    assert not legacy.strange("राज्य लोक सेवा अभिकरण के पत्र के अनुसार जिले में केंद्र को पुनः संचालित करने हेतु")
+
+
+def test_text_keeps_its_place_when_word_needs_fewer_lines():
+    from engine import word
+    from engine.layout import Line, Para, Seg, Span
+    p = lambda y, *t: Para([Line([Seg(70, 520, y + 20 * i, 11, [Span(x, 11)])], y + 20 * i) for i, x in enumerate(t)], y=y, pitch=20, base=70, edge=520)
+    a, b = p(100, "छोटा वाक्य", "यहाँ"), p(200, "नीचे")
+    word._stack([a, b], 450, 80)
+    assert a.n == 1 and abs(b.before - (b.top - a.top - a.n * a.pitch)) < .5
