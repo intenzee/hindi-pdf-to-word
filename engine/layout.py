@@ -169,8 +169,9 @@ def fonts_of(pages):
             f, t = c["fontname"], c["text"]
             if prev and prev["fontname"] == f and abs(prev["top"] - c["top"]) > c["size"] * .5 and not prev["text"].isspace() and not t.isspace(): text[f].append(" ")
             text[f].append(t); w = (c["x1"] - c["x0"]) / (c["size"] or 1)
-            if len(wide[f][t]) < 5: wide[f][t].append(w)
+            v = w
             if c.get("upright") and "matrix" in c and c["size"] > 1 and c["matrix"][0] * c["matrix"][3] > 0: v = w * c["matrix"][3] / c["matrix"][0] / (c.get("stretch") or 1); a, b = ends[f].get(t, (v, v)); ends[f][t] = min(a, v), max(b, v)
+            if len(wide[f][t]) < 3000: wide[f][t].append(v)  # the shape's own width, before any stretching
             if len(runs[f]) < 4000: runs[f].append((t, c["x0"] / (c["size"] or 1), c["x1"] / (c["size"] or 1), round(c["top"]), c.get("upright", True)))
             prev = c
     k = Fonts(); k.boxes = {f for f, t in text.items() if len({x for x in t if x.strip()}) == 1}  # fonts used for one shape only: a box to tick
