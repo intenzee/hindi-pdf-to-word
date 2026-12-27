@@ -39,11 +39,11 @@ def read(image, scale):
 def _c(t, x0, x1, y, s): return dict(text=t, x0=x0, x1=max(x0, x1), top=y - s * .9, bottom=y + s * .2, size=s, fontname="ocr", _y=y, upright=True)
 
 
-def words(gray, scale):
+def words(gray, scale, mode=3):
     """Plain word boxes for engine/scan.py: (text, x, y, w, h, confidence, line)"""
     from PIL import Image
     b = io.BytesIO(); Image.fromarray(gray).save(b, "PNG")
-    p = subprocess.run(["tesseract", "-", "-", "--tessdata-dir", MODELS, "-l", "eng+hin", "--psm", "3", "--dpi", str(int(72 * scale)), "-c", "tessedit_create_tsv=1"], input=b.getvalue(), capture_output=True, timeout=55, env={**os.environ, "OMP_THREAD_LIMIT": "1"})
+    p = subprocess.run(["tesseract", "-", "-", "--tessdata-dir", MODELS, "-l", "eng+hin", "--psm", str(mode), "--dpi", str(int(72 * scale)), "-c", "tessedit_create_tsv=1"], input=b.getvalue(), capture_output=True, timeout=55, env={**os.environ, "OMP_THREAD_LIMIT": "1"})
     rows = csv.DictReader(io.StringIO(p.stdout.decode("utf8", "ignore")), delimiter="\t", quoting=csv.QUOTE_NONE) if not p.returncode else ()
     return [(r["text"].strip(), *(int(r[k]) / scale for k in ("left", "top", "width", "height")), float(r["conf"]), (r["block_num"], r["par_num"], r["line_num"])) for r in rows if r.get("level") == "5" and (r.get("text") or "").strip()]
 
