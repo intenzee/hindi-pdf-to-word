@@ -10,7 +10,7 @@ VIS = next((p for p in (pathlib.Path(__file__).with_name("vision_ref.py"), T / "
 W_ = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"; DPI = 100
 WEIGHT = dict(recall=18, precision=14, num_recall=9, num_precision=7, layout=22, picture=6, graphics=8, yellow=4, font=6, tables=6)
 # How far one fault alone can pull the page down, and the level under which it starts to: a person does not average, the worst thing spoils the page.
-SPOILS = dict(recall=(.25, .9), precision=(.4, .88), num_recall=(.6, .8), num_precision=(.75, .8), layout=(.5, .6), picture=(.4, .8), graphics=(.65, .8), yellow=(.7, .85), font=(.65, .75), tables=(.55, .7))
+SPOILS = dict(recall=(.25, .9), precision=(.4, .88), num_recall=(.6, .8), num_precision=(.75, .8), layout=(.5, .6), picture=(.4, .8), graphics=(.65, .8), yellow=(.7, .85), font=(.6, .75), tables=(.55, .7))
 clip = lambda v, a=0., b=1.: max(a, min(b, v))
 
 # ---------- words
@@ -40,7 +40,7 @@ def read_docx(data):
         if e.tag == W_ + "p" and e.find(f"{W_}pPr/{W_}sectPr") is not None: out.append([])
     secs = []
     for els in out:
-        txt, yel, tot, pics, tb = [], 0, 0, [], 0
+        txt, yel, tot, pics, tb, runs = [], 0, 0, [], 0, []
         for top in els:
             for e in top.iter():
                 if not isinstance(e.tag, str): continue
@@ -50,10 +50,21 @@ def read_docx(data):
                 elif g == "t" and e.tag.startswith(W_):
                     txt.append(e.text or ""); k = len((e.text or "").replace(" ", "")); tot += k; pr = e.getparent().find(W_ + "rPr")
                     if pr is not None and pr.find(W_ + "highlight") is not None: yel += k
+                    z_ = pr.find(W_ + "sz") if pr is not None else None; runs.append((e.text or "", float(z_.get(W_ + "val")) / 2 if z_ is not None else 11.))
                 elif g == "extent": pics.append((int(e.get("cx")) / 12700, int(e.get("cy")) / 12700))
                 elif g == "tbl": tb += "TableGrid" in str([s.get(W_ + "val") for s in e.findall(f"{W_}tblPr/{W_}tblStyle")]) or e.find(f".//{W_}tblBorders") is not None or e.find(f".//{W_}tcBorders") is not None
-        secs.append(dict(text="".join(txt), yellow=yel / max(1, tot), pics=pics, tables=tb))
+        secs.append(dict(text="".join(txt), yellow=yel / max(1, tot), pics=pics, tables=tb, runs=runs, mixed=mixed(els)))
     return secs
+def mixed(els):
+    """Share of Hindi words set in another size than the rest of their paragraph (looks like cut-out letters)."""
+    odd = n = 0
+    for top in els:
+        for p in top.iter(W_ + "p"):
+            zs = []
+            for q in p.iter(W_ + "r"):
+                z = q.find(f"{W_}rPr/{W_}sz"); k = len(re.findall("[\u0900-\u0963]{2,}", "".join(x.text or "" for x in q.iter(W_ + "t")))); zs += [float(z.get(W_ + "val"))] * k if z is not None else []
+            if len(zs) > 4: m = S.median(zs); n += len(zs); odd += sum(abs(v / m - 1) > .13 for v in zs)
+    return odd / max(1, n)
 def to_pdf(docx, folder):
     f = folder / "out.docx"; f.write_bytes(docx)
     subprocess.run(["soffice", "--headless", f"-env:UserInstallation=file://{folder}/profile", "--convert-to", "pdf", "--outdir", str(folder), str(f)], capture_output=True, timeout=150)
@@ -73,7 +84,7 @@ def cloud(mask, size=(120, 160)):
     im = Image.fromarray((mask * 255).astype(np.uint8)).resize(size, Image.BOX); return np.asarray(im.filter(ImageFilter.GaussianBlur(2.8)), np.float32)
 def drawn(im, page, cells=(42, 56)):
     """Parts of the page with something that is not text: signature, stamp, emblem, photo, coloured band."""
-    m = ink(im); hsv = np.asarray(im.convert("HSV")); m = m | (hsv[..., 1] > 90) & (hsv[..., 2] > 40); H, W = m.shape; m = m.copy(); kx, ky = W / page["w"], H / page["h"]
+    m = ink(im); hsv = np.asarray(im.convert("HSV")); m = m | (hsv[..., 1] > 90) & (hsv[..., 2] > 40) & (np.asarray(im.convert("L")) < 190); H, W = m.shape; m = m.copy(); kx, ky = W / page["w"], H / page["h"]
     for l in page["lines"]:
         x0, y0, x1, y1 = l["box"]; h = (y1 - y0) * .25; big = (y1 - y0) > .06 * page["h"]
         if l["conf"] >= .3 and not big: m[max(0, int((y0 - h) * ky)):int((y1 + h) * ky), max(0, int((x0 - h) * kx)):int((x1 + h) * kx)] = 0
@@ -85,21 +96,26 @@ def near(m):
     for dy in (-2, -1, 0, 1, 2):
         for dx in (-2, -1, 0, 1, 2): o |= np.roll(np.roll(m, dy, 0), dx, 1)
     return o
-def grid(mask):
-    """Ruled table: (rows, columns) seen as long straight lines that cross."""
-    def runs(m, need):
-        m = m | np.roll(m, 1, 0) | np.roll(m, -1, 0); m = m | np.roll(m, 1, 1) & np.roll(m, -2, 1); hits = []
-        for y in range(m.shape[0]):
-            v = np.flatnonzero(np.diff(np.concatenate([[0], m[y], [0]])))
-            if len(v) and (v[1::2] - v[::2]).max() >= need: i = (v[1::2] - v[::2]).argmax(); hits.append((y, v[2 * i], v[2 * i + 1]))
-        o = []
-        for h in hits:
-            if not o or h[0] - o[-1][-1][0] > 4: o.append([h])
-            else: o[-1].append(h)
-        return [g[0] for g in o if len(g) <= 9]  # thicker than a rule is a bar or a photo
-    H, W = mask.shape; hs, vs = runs(mask, W * .12), runs(mask.T, H * .025)
-    hs = [h for h in hs if sum(h[1] - 5 <= v[0] <= h[2] + 5 and v[1] - 5 <= h[0] <= v[2] + 5 for v in vs) >= 2]
-    vs = [v for v in vs if sum(h[1] - 5 <= v[0] <= h[2] + 5 and v[1] - 5 <= h[0] <= v[2] + 5 for h in hs) >= 2]
+def grid(im):
+    """Ruled table: (rows, columns) seen as long straight lines that cross. A line is darker than the paper just beside it, on both sides."""
+    a = np.asarray(im.convert("L"), np.int16)
+    def lines(a, need):
+        d = np.minimum(np.roll(a, 5, 0), np.roll(a, -5, 0)) - a > 22; d[:5] = d[-5:] = 0
+        m = d | np.roll(d, 1, 0) | np.roll(d, -1, 0); out = []
+        for y in np.flatnonzero(m.sum(1) >= need * .8):
+            row = m[y].astype(np.int8); e = np.flatnonzero(np.diff(np.concatenate([[0], row, [0]]))); s0, s1 = list(e[::2]), list(e[1::2]); runs = []
+            for p, q in zip(s0, s1):
+                if runs and p - runs[-1][1] <= 3: runs[-1][1] = q
+                else: runs.append([p, q])
+            runs = [r for r in runs if r[1] - r[0] >= need]
+            if runs: lo, hi = min(r[0] for r in runs), max(r[1] for r in runs)
+            else: continue
+            if out and y - out[-1][1] <= 3: g = out[-1]; g[1] = y; g[2] = min(g[2], lo); g[3] = max(g[3], hi)
+            else: out.append([y, y, lo, hi])
+        return [g for g in out if g[1] - g[0] <= 14]
+    H, W = a.shape; hs, vs = lines(a, W * .1), lines(a.T, H * .022); T_ = 6
+    meet = lambda h, v: h[2] - T_ <= v[1] and v[0] <= h[3] + T_ and v[2] - T_ <= h[1] and h[0] <= v[3] + T_
+    for _ in range(2): hs = [h for h in hs if sum(meet(h, v) for v in vs) >= 2]; vs = [v for v in vs if sum(meet(h, v) for h in hs) >= 2]
     r, c = len(hs) - 1, len(vs) - 1
     return (r, c) if r >= 1 and c >= 1 and r * c >= 2 else (0, 0)
 
@@ -112,12 +128,13 @@ def page_score(ref, got, a, b, sec, pics):
     s["num_recall"], s["num_precision"] = overlap(numbers(rt), numbers(dt), long)
     ma, mb = ink(a), ink(b); ca, cb = cloud(ma), cloud(mb); inky = float(np.minimum(ca, cb).sum() / max(1., np.maximum(ca, cb).sum()))
     words = lambda p: [(norm(w[0]), (w[1] + w[3]) / 2 / p["w"], (w[2] + w[4]) / 2 / p["h"], (w[3] - w[1]) / p["w"], (w[4] - w[2]) / p["h"]) for l in p["lines"] for w in l["words"] if len(w[0]) > 1]
-    A, B = words(ref), words(got); pool = C.defaultdict(list); place, size = [], []
+    A, B = words(ref), words(got); pool = C.defaultdict(list); place, size, wide = [], [], []
     for w in B: pool[w[0]].append(w)
     for w in A:
         if not pool[w[0]]: continue
         m = min(pool[w[0]], key=lambda v: abs(v[1] - w[1]) + abs(v[2] - w[2])); pool[w[0]].remove(m)
         place.append(clip(1 - (max(0, abs(m[2] - w[2]) - .012) / .08)) * .6 + clip(1 - max(0, abs(m[1] - w[1]) - .02) / .15) * .4); size.append(((m[3] / max(1e-4, w[3])) * (m[4] / max(1e-4, w[4]))) ** .5)
+        if len(w[0]) > 3: wide.append(m[3] / max(1e-4, w[3]))
     pos = S.mean(place) if len(place) >= 5 else None; found = len(place) / max(1, len(A))
     s["layout"] = clip((inky - .12) / .5) if pos is None else .5 * clip((inky - .12) / .5) + .5 * pos * clip(.4 + found)
     seen.update(ink=round(inky, 2), place=pos and round(pos, 2))
@@ -127,12 +144,15 @@ def page_score(ref, got, a, b, sec, pics):
     s["yellow"] = clip(1 - max(0, sec["yellow"] - .02) / .3); seen["yellow_share"] = round(sec["yellow"], 2)
     q = S.median(size) if len(size) >= 5 else None; seen["size_ratio"] = q and round(q, 2)
     tall = lambda y: max([w[4] for w in A if abs(w[2] - y) < .05] + [S.median(w[4] for w in A) if A else .02])
-    giant = sum(w[4] > 1.7 * tall(w[2]) and not any(x0 <= w[1] <= x1 and y0 <= w[2] <= y1 for x0, y0, x1, y1 in pics) for w in B); seen["giant"] = giant
+    sizes = sorted(z for q, z in sec.get("runs", []) for _ in q.split()); usual = sizes[len(sizes) // 2] if sizes else 0; known = hindi(rt)
+    giant = sum(z >= 1.6 * usual and any(k not in known for k in hindi(q)) for q, z in sec.get("runs", [])) or sum(w[4] > 1.7 * tall(w[2]) and not any(x0 <= w[1] <= x1 and y0 <= w[2] <= y1 for x0, y0, x1, y1 in pics) for w in B); seen["giant"] = giant
     s["font"] = None if q is None and not giant else clip(1 - max(0, abs(np.log(q or 1)) - .12) / .45) * clip(1 - .25 * giant)
+    jump = float(np.percentile(wide, 85) / max(.01, np.percentile(wide, 15))) if len(wide) >= 20 else 1.; seen["uneven"] = [round(jump, 2), round(sec.get("mixed", 0), 2)]
+    if s["font"] is not None: s["font"] *= clip(1 - max(0, sec.get("mixed", 0) - .05) / .35)
     da, db = drawn(a, ref), drawn(b, got); gone = int((da & ~near(db | (np.asarray(Image.fromarray((mb * 255).astype(np.uint8)).resize((42, 56), Image.BOX)) > 60))).sum()); seen["drawn"] = [int(da.sum()), gone]
     s["graphics"] = clip(1 - max(0, gone - 3) / 30) if da.sum() > 3 else None
-    g, h = grid(ink(a, 28)), grid(ink(b, 28)); seen["grid"] = [g, h, sec["tables"]]
-    if g[0]: n, m = g[0] * g[1], h[0] * h[1]; s["tables"] = (.4 + .6 * min(n, m) / max(n, m)) if sec["tables"] else 0.
+    g, h = grid(a), grid(b); seen["grid"] = [g, h, sec["tables"]]
+    if g[0]: n, m = sum(g), sum(h); s["tables"] = (.4 + .6 * min(n, m) / max(n, m)) if sec["tables"] else 0.
     elif sec["tables"]: s["tables"] = .5
     else: s["tables"] = None
     return {k: v if v is None else float(v) for k, v in s.items()}, seen
