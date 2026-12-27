@@ -1,15 +1,21 @@
 import io, pathlib, zipfile, docx, pytest
 from engine.convert import CannotConvert, convert
 from engine import ocr
-from engine.legacy import font_kind, looks_damaged, to_unicode
+from engine.legacy import convert as convert_letters, font_kind, looks_damaged, to_unicode
 S = pathlib.Path(__file__).parent / "samples"
 
 @pytest.mark.parametrize("old,new", [
     ("vfrfjDr dykdkj ds uke", "अतिरिक्त कलाकार के नाम"), ("vkWMh'ku", "ऑडीशन"), ("dk;Zdkjh", "कार्यकारी"),
     ("izns”k", "प्रदेश"), ("d`f\"k", "कृषि"), ("ik=rk", "पात्रता"), ("f=dks.k", "त्रिकोण"), ("ea=ky;", "मंत्रालय"),
     ("fnukad% 20-07-2026", "दिनांक: 20.07.2026"), ("vr% nq%[k", "अतः दुःख"), ("fLFkfr", "स्थिति"), ("¼1½ ;g gSA", "(1) यह है।"),
-    ("fo|ky;", "विद्यालय"), ("lafo/kku( vkSj", "संविधान; और"), ("\uf064\uf073", "के")])
+    ("fo|ky;", "विद्यालय"), ("lafo/kku( vkSj", "संविधान; और"), ("\uf064\uf073", "के"),
+    ("okÆ\"kd", "वार्षिक"), ("'kkWÇix", "शॉपिंग"), ("uÉlax", "नर्सिंग"), ("QtÊ", "फर्जी"), ("fu;qfä", "नियुक्ति"), ("ikBîØe", "पाठ्यक्रम"), ("lq„<+ dj", "सुदृढ़ कर"), ("dk;ks± dks", "कार्यों को"),
+    ("(eSuqvy&3)", "(मैनुअल-3)"), ("gS( rFkk", "है; तथा"), ("izfl) O;fDr", "प्रसिद्ध व्यक्ति"), ("jk\"Vªh;", "राष्ट्रीय"), ("dqÙkk", "कुत्ता"), ("czãk", "ब्रह्मा"), ("fo}ku~", "विद्वान्"), ("lkeF;Z", "सामर्थ्य")])
 def test_letters(old, new): assert to_unicode(old) == new
+
+def test_letters_remember_where_they_came_from():
+    s = "fuekZ.k"; t, at = convert_letters(s)
+    assert t == "निर्माण" and len(at) == len(t) and s[at[0]] == "u" and s[at[1]] == "f" and s[at[2]] == "Z"
 
 def test_fonts():
     assert font_kind("ABCDEF+KrutiDev010", "") == "legacy" and font_kind("DevLys-010", "") == "legacy"

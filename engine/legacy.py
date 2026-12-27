@@ -2,82 +2,105 @@
 
 These fonts draw Hindi shapes on ordinary keyboard letters ("d" looks like क), so the
 stored text is gibberish. One longest-match pass turns letters into Unicode, then the
-two signs typed out of spoken order (ि and the reph र्) are moved into place.
+signs typed out of spoken order (ि and the reph र्) are moved into place. Every step keeps
+track of which letter each piece came from, so bold or colour that changes in mid-word survives.
 """
 import re
 
-I, REPH = "\ue001", "\ue002"  # placeholders for "f" (ि) and "Z" (र्) until they are moved
+I, IM, REPH = "\ue001", "\ue003", "\ue002"  # placeholders for "f" (ि), "Ç" (िं) and "Z" (र्) until they are moved
 
 _TABLE = '''ñ ॰|å ०|ƒ १|„ २|… ३|† ४|‡ ५|ˆ ६|‰ ७|Š ८|‹ ९
-¶+ फ़्|d+ क़|[+k ख़|[+ ख़्|x+ ग़|T+ ज़्|t+ ज़|M+ ड़|<+ ढ़|Q+ फ़|;+ य़|j+ ऱ|u+ ऩ
-Ùk त्त|Ù त्त्|Dr क्त|– दृ|— कृ|é न्न|™ न्न्|=k त्रा|= त्र|f=k Iत्र|« त्र्|à ह्न|á ह्य|â हृ|ã ह्म|ºz ह्र|º ह्|í द्द|{k क्ष|{ क्ष्
-Nî छ्य|Vî ट्य|Bî ठ्य|Mî ड्य|<î ढ्य|¦ द्य|K ज्ञ|} द्व|J श्र|Vª ट्र|Mª ड्र|<ª ढ्र|Nª छ्र|Ø क्र|Ý फ्र|nzZ र्द्र|æ द्र|ç प्र|Á प्र|xz ग्र|# रु|: रू
+¶+ फ़्|d+ क़|D+ क़्|[+k ख़|[+ ख़्|x+ ग़|X+ ग़्|T+ ज़्|t+ ज़|M+ ड़|<+ ढ़|Q+ फ़|;+ य़|j+ ऱ|u+ ऩ
+Ùk त्त|Ù त्त्|Dr क्त|ä क्त|– दृ|— कृ|‟ कृ|é न्न|™ न्न्|=k त्रा|= त्र|f=k Iत्र|« त्र्|à ह्न|á ह्य|â हृ|ã ह्म|ºz ह्र|º ह्|í द्द|{k क्ष|{ क्ष्
+Nî छ्य|Vî ट्य|Bî ठ्य|Mî ड्य|<î ढ्य|î ्य|¦ द्य|K ज्ञ|} द्व|J श्र|Vª ट्र|Mª ड्र|<ª ढ्र|Nª छ्र|ª ्र|Ø क्र|Ý फ्र|nzZ र्द्र|æ द्र|ç प्र|Á प्र|xz ग्र|# रु|: रू
 v‚ ऑ|vkW ऑ|vks ओ|vkS औ|vk आ|v अ|b± ईं|Ã ई|bZ ई|b इ|m उ|Å ऊ|,s ऐ|, ए|_ ऋ
-ô क्क|dz क्र|d क|Dk क|D क्|[k ख|[ ख्|x ग|Xk ग|X ग्|Ä घ|?k घ|? घ्|³ ङ|p च|Pk च|P च्|N छ|t ज|Tk ज|T ज्|> झ|÷ झ्|¥ ञ
+ô क्क|dz क्र|d क|Dk क|D क्|£ ख|[k ख|[ ख्|x ग|Xk ग|X ग्|Ä घ|?k घ|? घ्|³ ङ|p च|Pk च|P च्|N छ|t ज|Tk ज|T ज्|> झ|÷ झ्|¥ ञ
 ê ट्ट|ë ट्ठ|V ट|B ठ|ì ड्ड|ï ड्ढ|M ड|< ढ|.k ण|. ण्|r त|Rk त|R त्|Fk थ|F थ्|) द्ध|n द|/k ध|èk ध|/ ध्|Ë ध्|è ध्|u न|Uk न|U न्
 i प|Ik प|I प्|Q फ|¶ फ्|c ब|Ck ब|C ब्|Hk भ|H भ्|e म|Ek म|E म्|; य|¸ य्|j र|y ल|Yk ल|Y ल्|G ळ|o व|Ok व|O व्
 'k श|' श्|“k श|“ श्|”k श|” श्|"k ष|" ष्|‘k ष|‘ ष्|’k ष|’ ष्|l स|Lk स|L स्|g ह
 È ीं|z ्र|Ì द्द|Í ट्ट|Î ट्ठ|Ï ड्ड|Ñ कृ|Ò भ|Ó ्य|Ô ड्ढ|Ö झ्|Ük श|Ü श्
-‚ ॉ|ks ो|kS ौ|kW ॉ|k ा|h ी|q ु|w ू|` ृ|s े|S ै|a ं|¡ ँ|% ः|W ॅ|~ ्|\\ ?|+ ़|^ ‘|* ’|Þ “|ß ”|¼ (|½ )|( ;|¿ {|À }|¾ =|A ।|- .|& -|Œ ॰|] ,|@ /'''
+‚ ॉ|ks ो|kS ौ|kW ॉ|k ा|h ी|q ु|w ू|` ृ|s े|S ै|a ं|¡ ँ|% ः|W ॅ|~ ्|• ऽ|· ऽ|∙ ऽ|\\ ?|+ ़|^ ‘|* ’|Þ “|ß ”|¼ (|½ )|( ;|¿ {|À }|¾ =|A ।|- .|& -|µ –|Œ ॰|] ,|@ /'''
 MAP = {}
 for _part in _TABLE.replace("\n", "|").split("|"):
     _k, _v = _part.split(" ", 1)
     MAP[_k] = _v.replace("I", I)
-MAP.update({"|": "द्य", "f": I, "Z": REPH, "±": REPH + "ं", "Æ": REPH + I, "\xa0": " ", "\xad": "."})
+MAP.update({"|": "द्य", "f": I, "Z": REPH, "±": REPH + "ं", "Æ": "र्" + I, "Ç": IM, "É": "र्" + IM, "Ê": "ी" + REPH, "\xa0": " ", "\xad": ".", "\ue004": ".", "\ue005": "ऽ"})
 # "f" + "=k" is त्रि, while a bare "=k" is त्रा
 _KEYS = re.compile("|".join(sorted(map(re.escape, MAP), key=len, reverse=True)))
 
 _C = "[\u0915-\u0939\u0958-\u095f]\u093c?"
 _CL = f"(?:{_C}\u094d)*{_C}"
-_MOVE_I = re.compile(f"{I}({_CL})")
-_MOVE_R = re.compile(f"({_CL}[\u093e-\u094c\u0901\u0902\u0945]*){REPH}")
-_FIX = [("आॅ", "ऑ"), ("ाॅ", "ॉ"), ("अो", "ओ"), ("अौ", "औ"), ("अा", "आ"), ("ाे", "ो"), ("ाै", "ौ"), ("एे", "ऐ"), ("इर्", "ई")]
+_SIGN = "[\u093e-\u094c\u0901\u0902\u0945]"
+_SWAPS = [re.compile(p) for p in (
+    f"([{I}{IM}])({_CL})",            # the sign ि is typed before its letter
+    f"({_CL}{_SIGN}*)({REPH})",       # and र् after it
+    "([\u0901\u0902])([\u093e-\u094c])",  # dot typed before the vowel sign
+    "([\u093e-\u094c\u0901\u0902]+)(\u093c)", "([\u0941-\u0948])(\u094d\u0930)")]
+_FIX = [("आॅ", "ऑ"), ("ाॅ", "ॉ"), ("अो", "ओ"), ("अौ", "औ"), ("अा", "आ"), ("ाे", "ो"), ("ाै", "ौ"), ("एे", "ऐ"), ("इर्", "ई"), ("र््र", "र्र")]
+_TWICE = re.compile("([\u0901\u0902\u0941-\u094d\u093c])\\1+")
 # ":" and visarga share a key. Mid-word it is visarga; at a word's end only in words like these.
-_VISARGA = re.compile("(?:^|[^\u0900-\u097f])(?:अत|प्रात|पुन|प्राय|क्रमश|स्वत|अंतत|अन्तत|मुख्यत|सामान्यत|विशेषत|पूर्णत|मूलत|संभवत|सम्भवत|अंशत|वस्तुत|अक्षरश|छ|नम|साधारणत|आंशिकत|फलत)$")
+_VISARGA = re.compile("(?:^|[^\u0900-\u097f])(?:अत|प्रात|पुन|प्राय|क्रमश|स्वत|अंतत|अन्तत|मुख्यत|सामान्यत|विशेषत|पूर्णत|मूलत|संभवत|सम्भवत|अंशत|वस्तुत|अक्षरश|छ|नम|साधारणत|आंशिकत|फलत|शब्दश|कोटिश|शतश|शान्ति|शांति|अन्त|अंत|तप|दु|नि)$")
 
 
-def _visarga(t):
-    out = []
-    for i, ch in enumerate(t):
-        if ch == "ः" and not (i + 1 < len(t) and "\u0904" <= t[i + 1] <= "\u0939") and not _VISARGA.search(t[max(0, i - 14):i]):
-            ch = ":"
-        out.append(ch)
-    return "".join(out)
+def _splice(t, ix, rx, make):
+    """Rewrite each match with make(match) -> list of (piece, where it came from)."""
+    out, at, end = [], [], 0
+    for m in rx.finditer(t):
+        out.append(t[end:m.start()]); at += ix[end:m.start()]; end = m.end()
+        for piece, src in make(m): out.append(piece); at += src
+    return "".join(out) + t[end:], at + ix[end:]
 
 
-def to_unicode(s: str) -> str:
+def convert(s: str):
+    """-> (Unicode text, for each of its characters the position in s it came from)"""
     s = "".join(chr(ord(c) - 0xF000) if 0xF020 <= ord(c) <= 0xF0FF else c for c in s)  # symbol-encoded copies
-    s = re.sub(r"(?<=[0-9])\.(?=[0-9\s]|$)", "\xad", s)  # a real full stop after a number
-    t = _KEYS.sub(lambda m: MAP[m.group()], s)
-    t = _MOVE_I.sub(r"\1ि", t)
-    t = _MOVE_R.sub(r"र्\1", t)
-    t = t.replace(I, "ि").replace(REPH, "र्")
-    t = re.sub("([\u0901\u0902])([\u093e-\u094c])", r"\2\1", t)
-    for a, b in _FIX:
-        t = t.replace(a, b)
-    return _visarga(t)
+    s = re.sub(r"(?<=[0-9])\.(?=[0-9\s]|$)", "\ue004", s)  # a real full stop after a number
+    s = re.sub(r"(?<![^\s])\((?=[^\s()])([^()]{0,90}?)\)(?=[\s\]&A]|$)", lambda m: "¼" + m[1] + "½", s)  # fonts of this family that kept ordinary brackets
+    s = re.sub("(?<=[A-Za-z~+])„(?=[A-Za-z<])", "–", s)
+    t, ix = _splice(s, list(range(len(s))), _KEYS, lambda m: [(MAP[m[0]], [min(m.start() + i, m.end() - 1) for i in range(len(MAP[m[0]]))])])
+    for rx in _SWAPS: t, ix = _splice(t, ix, rx, lambda m: [(m[2], ix[m.start(2):m.end(2)]), (m[1], ix[m.start(1):m.end(1)])])
+    t, ix = _splice(t, ix, re.compile(f"[{I}{IM}{REPH}]"), lambda m: [({I: "ि", IM: "िं", REPH: "र्"}[m[0]], [ix[m.start()]] * (1 if m[0] == I else 2))])
+    t, ix = _splice(t, ix, _TWICE, lambda m: [(m[1], [ix[m.start()]])])
+    for a, b in _FIX: t, ix = _splice(t, ix, re.compile(a), lambda m: [(b, ix[m.start():m.start() + len(b)])])
+    t = list(t)
+    for i, ch in enumerate(t):
+        if ch == "ः" and not (i + 1 < len(t) and "\u0904" <= t[i + 1] <= "\u0939") and not _VISARGA.search("".join(t[max(0, i - 14):i])): t[i] = ":"
+    return "".join(t), ix
 
 
-_SUPPORTED = re.compile(r"kruti\s*-?dev|krutidev|devlys|dev\s*lys|kruti\s*pad", re.I)
+def to_unicode(s: str) -> str: return convert(s)[0]
+
+
+_SUPPORTED = re.compile(r"kruti\s*-?dev|krutidev|k(?:ruti)?\s*dev\s*0?\d\d|devlys|dev\s*lys|kruti\s*pad", re.I)
 _OTHER_OLD = re.compile(r"chanakya|shusha|shivaji|walkman|dvb|dv[-_ ]?tt|akruti|4c\s*gandhi|aps[-_ ]?dv|bhaskar|naidunia|agra\b|kundli|shree[-_ ]?dev|sdl[-_ ]?dev|yogesh|surekh", re.I)
-_KRUTI_WORDS = set("ds dh dk gS esa ls dks ,oa fd ij vkSj gSA Fkk Hkh rFkk ;k gks u ;g ,d fd;k }kjk dj x;k gsrq vius gSa fy, bl dh dks fdlh ugha tks rks".split())
-_ENGLISH = set("the of and to in is for on by with as be or this that are at from it was not an which".split())
+_ENGLISH = set("the of and to in is for on by with as be or this that are at from it was not an which shall will may no any all has have been under his her their such other date name if can also than more page yes who you your we".split())
+_HINDI_WORDS = set("""के की में को से है का पर द्वारा किया एवं कि कर गया विभाग हेतु और लिए तथा दिनांक करने हैं तक एक भी जा राज्य अन्य आवश्यक सेवा रूप जाने संख्या सरकार होने यह गई ही पत्र इस ने
+साथ दिया हुए नहीं जिला किये मुख्य स्तर वाले विभिन्न समय प्रदान हो आयोग या अनुसार सभी अतिरिक्त परीक्षा प्रदेश था करना विकास किए किसी गए करते उपलब्ध जारी अधिकारी प्राप्त
+संबंधित उनके आदेश लोक आधार सचिव आयोजित अपने कार्य आवेदन उत्तर पदों गये इसके आर्थिक समस्त प्रति जो उक्त जिसमें प्रमाण अभ्यर्थियों इन चयन अन्तर्गत प्रस्तुत जाएगा नियम सूचना
+शासन प्रकार जाता वर्ष कार्यों सुनिश्चित नियमों प्रमुख निर्धारित पूर्ण जाना होगा शिक्षा भूमि अधिनियम निर्माण तैयार अनिवार्य क्षेत्र थी पद प्रक्रिया कार्यालय नाम समिति कोई
+रही सकता लागू माध्यम बाद राष्ट्रीय तहत संशोधन भारत करता ऐसे अवधि थे संलग्न अधिक संशोधित दिए सम्मिलित संबंध पत्रों अपनी निर्देश पूर्व वाली दी अभ्यर्थी महिला विज्ञापन धारा
+तिथि विज्ञान योजना प्रारंभिक अथवा राजस्थान शामिल द्वितीय स्थित कारण यदि तो निर्णय आरक्षित राजस्व शाखा करेंगे सम्बन्ध उसके विवरण पालन प्रशासन कार्यक्रम प्रावधान उप तकनीकी
+महत्वपूर्ण ध्यान दो गठन सुविधा वे जहाँ अंतर्गत न्यायालय सम्बन्धित जिसके सुरक्षा आवश्यकता होगी विस्तृत आरक्षण बिहार विभागों नगर जाती संयुक्त प्रणाली लखनऊ अंतिम मूल जाति
+भर्ती पात्रता अनुमोदित स्थिति नियुक्ति सूची श्रेणी न्यूनतम जनपद अधीन सामान्य विद्यालय सहायक आलोक सहित आदि अनुपालन अगस्त व्यवस्था गयी भवनों दिये बिना प्रत्येक कार्यवाही
+उसे बजे जांच निर्देशों परिषद स्वीकृत उपयोग बारे जानकारी लोगों बनाने रहा कम नोट घोषित वांछित गठित आणि आहे या यांनी यांच्या करण्यात येत आहेत असून त्या मध्ये शासन निर्णय
+किंवा व महाराष्ट्र यांचे करावे""".split())
 
 
-def font_kind(name: str, sample: str) -> str:
+def _letters_give_it_away(sample, sure=False):
+    """Do these keyboard letters turn into everyday Hindi words? sure: the file already has another old font."""
+    w = [x for x in sample.split() if re.search("[A-Za-z]", x)][:4000]
+    if not w: return False
+    e = sum(x.strip(".,;:()'\"").lower() in _ENGLISH for x in w); hits = [x for x in map(to_unicode, w) if x.strip(".,:;-()।") in _HINDI_WORDS]
+    if sure and len(w) < 40: return bool(hits) and not e and len(hits) >= len(w) * .15
+    return len(set(hits)) >= 2 and len(hits) > e * 2 and len(hits) >= len(w) * .08
+
+
+def font_kind(name: str, sample: str, sure=False) -> str:
     """legacy (we can fix it) | old_other (old font we do not support yet) | plain"""
     n = name.split("+")[-1]
-    if _SUPPORTED.search(n):
-        return "legacy"
-    if _OTHER_OLD.search(n):
-        return "old_other"
-    if re.search("[\u0900-\u097f]", sample):
-        return "plain"
-    w = sample.split()
-    k, e = sum(x in _KRUTI_WORDS for x in w), sum(x.lower() in _ENGLISH for x in w)
-    if k >= 2 and k > e * 2 and k >= len(w) * .06:
-        return "legacy"  # the font's name was hidden, but the letters give it away
-    return "plain"
+    if re.search("[\u0900-\u097f]", sample): return "plain"  # already Unicode, whatever the font is called
+    if _SUPPORTED.search(n) or _letters_give_it_away(sample, sure): return "legacy"
+    return "old_other" if _OTHER_OLD.search(n) else "plain"
 
 
 _COMMON = set("के का की में है को से और ने पर यह कि एक नहीं हैं भी या एवं तथा इस द्वारा लिए किया गया जो तो ही कर हो था थी थे वह गई साथ अपने".split())
