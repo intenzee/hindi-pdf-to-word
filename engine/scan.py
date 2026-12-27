@@ -568,6 +568,9 @@ def read(image, k):
         for w in r: box = slice(max(0, int(w[2] * k)), int((w[2] + w[4]) * k)), slice(max(0, int(w[1] * k)), int((w[1] + w[3]) * k)); left[box] |= ink[box] & ~drawn[box]
     for x, y, w, h, _ in _comps(_grow(left, 7 * k)):  # what nobody could read: photos, emblems, black signatures
         if min(w, h) > 20 * k and left[y:y + h, x:x + w].sum() > 20 * k * k: marks.append((x + 3 * k, y + 3 * k, x + w - 3 * k, y + h - 3 * k))
+    kept = np.zeros(ink.shape, bool); real = [w for w in ws if w[6][0] != "dots" and re.search("[A-Za-z\u0904-\u0939]", w[0])]; n = sum(len(w[0]) for w in real)
+    for m in marks: kept[max(0, int(m[1])):int(m[3]), max(0, int(m[0])):int(m[2])] = True
+    good = sum(len(w[0]) for w in real if w[5] > 80 or w[5] > 50 and _known(w[0])); gone = (left & ~kept).sum() / max(1, (ink & ~drawn).sum()); blurred = gone > .1 or n > 60 and good < .5 * n  # too much print neither read nor kept: better the page as it is
     art = [m for m in marks if min(m[2] - m[0], m[3] - m[1]) > 24 * k]; inside = lambda w, m: m[0] < (w[1] + w[3] / 2) * k < m[2] and m[1] < (w[2] + w[4] / 2) * k < m[3]
     for m in art:  # letters found inside an emblem or a signature belong to the picture
         got = [w for w in ws if inside(w, m)]; box = slice(max(0, int(m[1])), int(m[3])), slice(max(0, int(m[0])), int(m[2]))
@@ -664,4 +667,4 @@ def read(image, k):
         if up and not up[-1].rule: up[-1].rule = "bottom"
         elif dn and not dn[0].rule: dn[0].rule = "top"
     out.sort(key=lambda b: b.y); _fit(out, H / k, edge([s.x1 for s in segs]))
-    return [p for p in shots[:20] + [_photo(a, m, k, own) for m in marks[:20]] if p] + out, ws, st.mean(w[5] for w in ws)
+    return [p for p in shots[:20] + [_photo(a, m, k, own) for m in marks[:20]] if p] + out, ws, 0 if blurred else st.mean(w[5] for w in ws)
