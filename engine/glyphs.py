@@ -53,17 +53,19 @@ def _key(c): return c["fontname"], c.get("cid")
 
 def _words(chars, blank):
     """Letters in writing order -> words: stretches of shapes with no gap. blank: the true space of each font."""
-    out, cur, end, y, lone, row = [], [], 0, 0, {}, []
+    out, cur, end, y, lone, row, space = [], [], 0, 0, {}, [], None
     for c in [*chars, None]:
         if c and c["text"] in _LEADER and (not row or c["text"] == row[-1]["text"]): row.append(c); continue
         for q in row: lone[id(q)] = len(row) < 3 and q["text"] != "…"
         row = [c] if c and c["text"] in _LEADER else []
     for c in chars:
-        if c["size"] <= 1 or _key(c) in blank and not c["text"].strip(_BLANK): continue
+        if c["size"] <= 1: continue
+        if _key(c) in blank and not c["text"].strip(_BLANK): space = c; continue
+        if space: c["_word"] = c["x0"] > space["x0"] + .25 * (space["x1"] - space["x0"]) and abs(space["_y"] - c["_y"]) < 1; space = None  # some spaces are taken back: the next letter stands on them
         flat = c["x1"] - c["x0"] < .05 * c["size"]  # a sign over or under the letter before it
         dot = c["text"] in _LEADER; turn = cur and dot != (cur[-1]["text"] in _LEADER)  # a dotted or drawn blank stands alone, unless it is one full stop or dash
         if turn and (dot and lone[id(c)] or not dot and lone[id(cur[-1])]): turn = False
-        if cur and not turn and abs(c["_y"] - y) < c["size"] * (.6 if flat else .18) and -c["size"] * 1.6 < c["x0"] - end < c["size"] * (.6 if flat else .14): cur.append(c); end = max(end, c["x1"])
+        if cur and not turn and not c.get("_word") and abs(c["_y"] - y) < c["size"] * (.6 if flat else .18) and -c["size"] * 1.6 < c["x0"] - end < c["size"] * (.6 if flat else .14): cur.append(c); end = max(end, c["x1"])
         else: cur = [c]; out.append(cur); end = c["x1"]
         if not flat or len(cur) == 1: y = c["_y"]
     return out
@@ -248,6 +250,6 @@ def mend(pages, read, look=None):
                 out.append({**max(q, key=lambda c: c["x1"] - c["x0"]), "text": text, "x0": min(c["x0"] for c in q), "x1": max(c["x1"] for c in q), "_unsure": doubt})
             if i + 1 < len(runs[p]):
                 n = runs[p][i + 1][0]; gap = n["x0"] - out[-1]["x1"] if out else 0
-                if out and abs(n["_y"] - out[-1]["_y"]) < 1 and 0 < gap < 1.5 * n["size"]: out.append({**out[-1], "text": " ", "x0": out[-1]["x1"], "x1": n["x0"], "_unsure": False})
+                if out and abs(n["_y"] - out[-1]["_y"]) < 1 and (0 < gap or n.get("_word")) and gap < 1.5 * n["size"]: out.append({**out[-1], "text": " ", "x0": min(out[-1]["x1"], n["x0"]), "x1": n["x0"], "_unsure": False})
         page.objects["char"][:] = out + [c for c in page.chars if not c.get("upright", True)]; done.append(p)
     return done
