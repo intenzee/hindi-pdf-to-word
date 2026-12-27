@@ -165,3 +165,42 @@ def test_typed_heading_over_a_pasted_scan_is_read():
     x = len(out); out += b"xref\n0 7\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % v for v in at) + b"trailer<</Size 7/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % x
     r = convert(out); text = "\n".join(p.text for p in Document(io.BytesIO(r.docx)).paragraphs)
     assert r.read_pages == [1] and "Registrar" in text and "मूल्यांकन" in text and "28.05.2013" in text
+
+
+def _drawn_table(shade=200, rows=30):
+    """A ruled page-high table with a shaded header, drawn at 200 dots an inch; one header cell has scrawl and an emblem"""
+    k = 200 / 72; W, H = int(595 * k), int(842 * k); a = np.full((H, W, 3), 245, np.uint8); x = [int(v * k) for v in (60, 200, 340, 540)]; y = [int(v * k) for v in [50, 110] + [110 + 22 * i for i in range(1, rows + 1)]]
+    a[y[0]:y[1], x[0]:x[-1]] = shade
+    for v in x: a[y[0]:y[-1], v - 2:v + 2] = 20
+    for v in y: a[v - 2:v + 2, x[0]:x[-1]] = 20
+    put = lambda t, i, j: cv2.putText(a, t, (x[j] + 30, y[i] + int(17 * k)), cv2.FONT_HERSHEY_DUPLEX, 1.15, (20, 20, 20), 2, cv2.LINE_AA)
+    for j, t in enumerate(("Village", "Area")): put(t, 0, j)
+    pts = np.array([[x[2] + 40 + 9 * i, y[0] + 30 + int(12 * np.sin(i * 1.7) + 9 * np.cos(i * 2.9))] for i in range(22)], np.int32); cv2.polylines(a, [pts], False, (20, 20, 20), 3, cv2.LINE_AA)
+    c = (x[3] - 130, (y[0] + y[1]) // 2); cv2.circle(a, c, 60, (20, 20, 20), 5); cv2.circle(a, c, 38, (20, 20, 20), 9); cv2.line(a, (c[0] - 38, c[1]), (c[0] + 38, c[1]), (20, 20, 20), 7)
+    for i in range(1, rows + 1): put(f"UP0{1350 + i}", i, 0); put(f"{i}.25", i, 1)
+    return Image.fromarray(a), k
+
+
+def test_shaded_header_survives_the_clean_up():
+    im, k = _drawn_table(); shades = []; scan._clean(im, k, shades); assert len(shades) == 1
+    x0, y0, x1, y1 = (v / k for v in shades[0][:4]); assert abs(x0 - 60) < 12 and abs(y0 - 50) < 12 and abs(x1 - 540) < 12 and abs(y1 - 110) < 12
+    plain, k = _drawn_table(shade=245); shades = []; scan._clean(plain, k, shades); assert not shades
+
+
+@needs_reader
+def test_page_high_table_keeps_its_letters_and_loses_nothing():
+    from engine import word
+    im, k = _drawn_table(); bs, ws, sure = scan.read(im, k); t = next(b for b in bs if isinstance(b, layout.Table)); assert len(t.rows) == 31 and t.rows[0][0][3]
+    held = [b for b in bs if isinstance(b, layout.Picture)]; assert any(p.front and p.x0 > 440 and p.h > 30 for p in held)  # the emblem lies over the shading
+    assert any(p.front and p.x0 < 420 for p in held) or any(w[2] < 90 and 340 < w[1] < 430 and w[5] < 60 for w in ws)  # scrawl: kept as a picture or marked as doubtful, never just gone
+    size = lambda: [s.size for r in t.rows for c in r if c for p in c[0] for l in p.lines for g in l.segs for s in g.spans]; before = size()
+    word.LOG = []
+    try: word._stack([t], 480, 50); first = sum(t.tall); word._stack([t], 480, 50)
+    finally: word.LOG = None
+    assert abs(sum(t.tall) - first) < 1 and first < 760 and size() == before  # measured twice, the same height
+
+
+def test_neat_header_is_not_taken_for_handwriting():
+    w = lambda t, x, h, sure: (t, x, 60, 40, h, sure, ("1", "1", "1")); from types import SimpleNamespace as N
+    ws = [w("ग्राउण्ड", 10, 15, 81), w("ट्रूथिंग", 55, 14, 84), w("xq", 210, 15, 20), w("zzk", 250, 15, 25)]; tab = N(cells=[(0, 50, 200, 90), (200, 50, 400, 90)])
+    assert [[v[0] for v in r] for r in scan._scrawl(ws, 9, [tab])] == [["xq", "zzk"]]
