@@ -27,6 +27,12 @@ def _comps(mask): n, _, s, _ = cv2.connectedComponentsWithStats(mask.astype(np.u
 def _grow(mask, w, h=None): return cv2.dilate(mask.astype(np.uint8), np.ones((max(1, int(h or w)), max(1, int(w))), np.uint8)) > 0
 
 
+def _round(m):
+    """A disc: solid in the middle, nothing in the four corners of its box"""
+    h, w = m.shape; a, b = max(1, h // 8), max(1, w // 8)
+    return m[h // 3:-(h // 3), w // 3:-(w // 3)].mean() > .9 and not any(m[p, q].any() for p in (slice(0, a), slice(-a, None)) for q in (slice(0, b), slice(-b, None)))
+
+
 def _clean(image, k):
     """Even out the paper, straighten, drop punch holes and dark edges -> (colour picture, ink mask)"""
     a = np.asarray(image.convert("RGB")); small = cv2.resize(a, None, fx=.125, fy=.125, interpolation=cv2.INTER_AREA)
@@ -42,7 +48,7 @@ def _clean(image, k):
     H, W = ink.shape; _, lab, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
     for i, (x, y, w, h, n) in enumerate(stats[1:], 1):
         edge = (x <= 2 or x + w >= W - 2) and w < .1 * W or (y <= 2 or y + h >= H - 2) and h < .08 * H; side = min(x, y, W - x - w, H - y - h) < .13 * W
-        hole = side and 7 * k < w < 28 * k and .6 < w / h < 1.6 and n > .62 * w * h and ink[max(0, y - int(6 * k)):y + h + int(6 * k), max(0, x - int(6 * k)):x + w + int(6 * k)].sum() < 1.15 * n and np.ptp(a[y + h // 2, x + w // 2].astype(int)) < 60
+        hole = side and 7 * k < w < 28 * k and .6 < w / h < 1.6 and n > .62 * w * h and ink[max(0, y - int(6 * k)):y + h + int(6 * k), max(0, x - int(6 * k)):x + w + int(6 * k)].sum() < 1.15 * n and _round(lab[y:y + h, x:x + w] == i) and np.ptp(a[y + h // 2, x + w // 2].astype(int)) < 60
         if edge and (max(w, h) > 30 * k and n > .25 * w * h or n > .7 * w * h) or hole: a[y:y + h, x:x + w][_grow(lab[y:y + h, x:x + w] == i, 5)] = 255
     return a
 
@@ -156,7 +162,7 @@ def _dots(text, k):
     """Dotted blanks to fill in: wiped from the picture and returned as (x, bottom, width) in points"""
     small = np.zeros(text.shape, np.uint8); n, lab, s, _ = cv2.connectedComponentsWithStats((text < 170).astype(np.uint8), connectivity=8)
     ok = (s[:, 2] < 2.6 * k) & (s[:, 3] < 2.6 * k) & (s[:, 4] > .15 * k * k); ok[0] = False; small[ok[lab]] = 1; out = []
-    for x, y, w, h, _ in _comps(cv2.morphologyEx(small, cv2.MORPH_CLOSE, np.ones((1, int(5 * k)), np.uint8))):
+    for x, y, w, h, _ in _comps(cv2.morphologyEx(small, cv2.MORPH_CLOSE, np.ones((1, int(2.5 * k) * 2 + 1), np.uint8))):
         if w > 18 * k and h < 4.5 * k and len(_comps(small[y:y + h, x:x + w])) >= max(6, w / k / 6): text[y:y + h, x:x + w][small[y:y + h, x:x + w] > 0] = 255; out.append((x / k, (y + h) / k, w / k))
     return out
 
@@ -283,6 +289,21 @@ def _cells(tabs, text, ws, k):
     return ws
 
 
+def _counted(tabs, ws):
+    """A column of serial numbers proves itself: 7, ?, 9 can only be 8"""
+    for t in tabs:
+        cols = {}
+        for c in sorted(t.cells, key=lambda c: c[1]): cols.setdefault(round(c[0] / 6), []).append([w for w in ws if _in(w, c)])
+        for col in cols.values():
+            num = [int(m[1]) if len(v) == 1 and (m := re.fullmatch(r"\(?0?(\d{1,3})[.)]?", v[0][0])) else None for v in col]
+            for i, v in enumerate(col):
+                near = [(num[j], j - i) for j in (i - 2, i - 1, i + 1, i + 2) if 0 <= j < len(num) and num[j] is not None]; want = [n - d for n, d in near]
+                if len(v) == 1 and len(want) > 2 and max(map(want.count, want)) > 2:
+                    n = max(want, key=want.count); at = next(q for q, w in enumerate(ws) if w is v[0]); same = num[i] == n
+                    if same or v[0][5] < 60 and len(v[0][0]) < 4: ws[at] = (v[0][0] if same else str(n), *v[0][1:5], 90, v[0][6])
+    return ws
+
+
 def _in(w, c): return c[0] <= w[1] + w[3] / 2 <= c[2] and c[1] <= w[2] + w[4] / 2 <= c[3]
 
 
@@ -366,7 +387,7 @@ def read(image, k):
     for m in art:  # letters found inside an emblem or a signature belong to the picture
         got = [w for w in ws if inside(w, m)]; box = slice(max(0, int(m[1])), int(m[3])), slice(max(0, int(m[0])), int(m[2]))
         if got and sum(len(w[0]) for w in got) < 12 and max(w[5] * (len(w[0]) > 3) for w in got) < 85: ws = [w for w in ws if w not in got]; left[box] |= ink[box]
-    if tabs: ws = _cells(tabs, text, ws, k); _strike(left, ws, k)
+    if tabs: ws = _counted(tabs, _cells(tabs, text, ws, k)); _strike(left, ws, k)
     starts = {}; tries = 0
     for w in ws: starts[w[6]] = min(starts.get(w[6], w), w, key=lambda v: v[1])
     for x, y, w, h, n in _comps(_grow(left, 4 * k)):  # a list number standing alone is easily overlooked
@@ -437,7 +458,7 @@ def read(image, k):
         if tb: out.append(tb); free = [s for s in free if all(s is not q for q in inside)]
     H, W = ink.shape; edges = [0] + [v for t in sorted(out, key=lambda t: t.y) for v in (t.y, t.bottom)] + [H / k]
     if free:
-        x0 = min(s.x0 for s in free); x1 = edge([s.x1 for s in free])
+        wide = [t for t in out if t.bottom - t.y > 30]; x0 = min([s.x0 for s in free] + [t.x0 for t in wide]); x1 = max([edge([s.x1 for s in free])] + [t.x0 + sum(t.widths) for t in wide])
         for p, q in zip([0] + edges[1:-1:2], edges[1::2]): out += layout.blocks([s for s in free if p <= s.y - s.size * .3 < q], [], (x0, p, x1, q), edges=(x0, x1))
     for p in [b for b in out if isinstance(b, layout.Para)]: p.exact = True; p.pitch = max(p.pitch, 1.2 * p.lines[0].size)
     for t in [b for b in out if isinstance(b, layout.Table)]:
