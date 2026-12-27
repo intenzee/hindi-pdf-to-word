@@ -70,7 +70,7 @@ def nearest(sample):
     """The Word font whose letters match these widths best. sample: {letter: width at size 1} -> (face, bold, how far off)"""
     best = (None, False, 9)
     for f, t in _LATIN.items():
-        if f == "Nirmala UI": continue
+        if f == "Nirmala UI" or f == "Courier New" and not set("iljtfrI1") & set(sample) - {"1"}: continue  # figures alone are of one width in every font
         for b in (False, True):
             d = [abs(t[b][c] / 1000 - w) for c, w in sample.items() if c in t[b] and c.isalnum()]
             if len(d) >= 5 and sum(d) / len(d) < best[2] - .001: best = (f, b, sum(d) / len(d))

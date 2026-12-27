@@ -44,7 +44,7 @@ def _rows_needed(b, width, k100=100):
                     if k: x += gap
                     if not w: continue
                     e = metrics.width(w, f, s.bold) * size
-                    if x + e > room and x > 0: n += 1; x = 0
+                    if x + e > room and (x > 0 or e > room + 1): n += 1; x = 0
                     x += e
         x += 3
     return n
@@ -101,8 +101,8 @@ class Out:
 
     def run(s, x, squeeze=0, page_no=None):
         pr = s.look(x, squeeze); text = re.sub("[\x00-\x08\x0b-\x1f\ufffe\uffff]", "", x.text)
-        if page_no and page_no in text:
-            a, b = text.split(page_no, 1); t = lambda v: f'<w:r>{pr}<w:t xml:space="preserve">{escape(v)}</w:t></w:r>' if v else ""
+        if page_no and (m := _lone(page_no).search(text)):
+            a, b = text[:m.start()], text[m.end():]; t = lambda v: f'<w:r>{pr}<w:t xml:space="preserve">{escape(v)}</w:t></w:r>' if v else ""
             return f'{t(a)}<w:r>{pr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>{pr}<w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r>{pr}<w:fldChar w:fldCharType="separate"/></w:r><w:r>{pr}<w:t>{page_no}</w:t></w:r><w:r>{pr}<w:fldChar w:fldCharType="end"/></w:r>{t(b)}'
         r = f'<w:r>{pr}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
         return f'<w:hyperlink r:id="{s.part.relate_to(x.link, RT.HYPERLINK, is_external=True)}">{r}</w:hyperlink>' if x.link else r
@@ -160,8 +160,11 @@ def _height(b, width, slack=0):
     if isinstance(b, Para): return _plan(b, (width if b.base is None or b.edge is None else b.edge - b.base) + (slack if len(b.lines) == 1 else 0))
     if isinstance(b, Picture): b.top, b.end = b.y, b.bottom; return b.h
     if isinstance(b, Columns):
-        b.top, b.end = b.y, b.bottom; return max(_stack(c, x1 - x0, b.y) for c, (x0, x1) in zip(b.parts, b.xs))
-    b.top, b.end = b.y, b.bottom; k = min(1, width / sum(b.widths)) if sum(b.widths) > width + 30 else 1; b.w = [w * k for w in b.widths]; b.pad = _padding(b); b.heights = [max(1, h - .5) for h in b.heights]; rows = list(b.heights) or [0] * len(b.rows); tall = []
+        b.top, b.end = b.y, b.bottom; tall = [_stack(c, x1 - x0, b.y) for c, (x0, x1) in zip(b.parts, b.xs)]
+        for i, c in enumerate(b.parts):  # a page number at the foot of a column rises a little, to leave room for a longer line
+            if c and c[-1].before > 15 and len(c) > 1: tall[i] -= min(13, c[-1].before - 4); c[-1].before = max(4, c[-1].before - 13)
+        return max(tall)
+    b.top, b.end = b.y, b.bottom; k = min(1, width / sum(b.widths)) if sum(b.widths) > width + 30 else 1; b.w = [w * k for w in b.widths]; b.pad = _padding(b); b.heights = b.heights if hasattr(b, "tall") else [max(1, h - .5) for h in b.heights]; rows = list(b.heights) or [0] * len(b.rows); tall = []
     for i, row in enumerate(b.rows):
         for j, cell in enumerate(row):
             if not cell: continue
@@ -172,6 +175,7 @@ def _height(b, width, slack=0):
             if rs == 1: rows[i] = max(rows[i], h)
             else: tall.append((i, rs, h))
     for i, rs, h in tall: rows[i + rs - 1] += max(0, h - sum(rows[i:i + rs]))
+    b.risk = min(2, .6 * sum(max((p.risk for c in row if c for p in c[0] if isinstance(p, Para)), default=0) > 0 for row in b.rows)) * 13
     b.tall = [r + .5 for r in rows]; return sum(b.tall) + .5
 
 
@@ -185,7 +189,7 @@ def _cell_pad(b, cell, j):
     """Words that nearly touch the lines need a cell with less space inside."""
     x0 = b.x0 + sum(b.widths[:j]); x1 = x0 + sum(b.widths[j:j + cell[1]]); ls = [l for p in cell[0] if isinstance(p, Para) for l in p.lines]
     word = max((metrics.width(w, _face(s), s.bold) * _size(s) for l in ls for g in l.segs for s in g.spans for w in s.text.split()), default=0)
-    return b.pad if not ls or not b.borders else max(0, min([b.pad, (x1 - x0 - word) / 2 - 1.2] + [min(l.x0 - x0, x1 - l.x1) - .2 for l in ls]))
+    return b.pad if not ls else max(0, min(b.pad, (x1 - x0 - word) / 2 - 1.2)) if not b.borders else max(0, min([b.pad, (x1 - x0 - word) / 2 - 1.2] + [min(l.x0 - x0, x1 - l.x1) - .8 for l in ls]))
 
 
 def _stack(bs, width, top=None):
@@ -380,7 +384,7 @@ def build(pages) -> bytes:
             if isinstance(b, Table) and not b.x0: b.x0 = g["left"]
     for g in pages: _fit_paper(g)
     out = Out(d); out.face, out.size = _usual(pages); _styles(d, out)
-    bands = _bands(pages); start = _numbers(pages, bands); sides = [_sides(g) for g in pages]
+    bands = _bands(pages); start = _numbers(pages, bands); slots = _slots(bands, start); sides = [_sides(g) for g in pages]
     for i, g in enumerate(pages):  # pages whose margins nearly agree share them
         same = Counter(s for s, q in zip(sides, pages) if (q["width"], q["height"]) == (g["width"], g["height"])); l, r = sides[i]
         g["L"] = max((s[0] for s in same if abs(s[0] - l) < 8), key=lambda v: (sum(n for s, n in same.items() if abs(s[0] - v) < .6), -v)); g["R"] = max((s[1] for s in same if abs(s[1] - r) < 14), key=lambda v: (sum(n for s, n in same.items() if abs(s[1] - v) < .6), v))
@@ -400,7 +404,7 @@ def build(pages) -> bytes:
             if _sum(bs) + _risk(bs) <= room + 3: break
             _smaller(bs); used = _stack(bs, width, top) + _risk(bs)
             if used > room: _shrink(bs, used - room)
-        look = lambda ps: "".join(_band_xml(b, out, g, no) for b in ps); h, f = look(head), look(foot)
+        look = lambda ps: "".join(_band_xml(b, out, g, no, slots) for b in ps); h, f = look(head), look(foot)
         key = dict(W=W, H=H, L=g["L"], R=g["R"], border=bool(g["border"]), head=h, foot=f, hy=max(8, min((b.top for b in head), default=8)) if head else 6, fy=max(8, H - max(b.end for b in foot)) if foot else 6, floor=floor, top=top)
         got = _emit(bs, out, g["L"], g["R"])
         joins = last and all(abs(key[k] - last[k]) < 3 for k in ("W", "H", "L", "R", "hy", "fy")) and all(key[k] == last[k] for k in ("border", "head", "foot"))
@@ -440,7 +444,7 @@ def _shrink(bs, over):
         over -= tall * (1 - q)
     if over > 1:
         for t in (b for b in bs if isinstance(b, Table) and b.heights):
-            spare = [max(0, h - need) for h, need in zip(t.heights, _needs(t))]; q = min(1, over / (sum(spare) or 1)); t.heights = [h - s * q for h, s in zip(t.heights, spare)]; over -= sum(spare) * q
+            spare = [max(0, h - need) for h, need in zip(t.heights, _needs(t))]; q = min(1, over / (sum(spare) or 1)); t.heights = [h - s * q for h, s in zip(t.heights, spare)]; t.tall = [h - s * q for h, s in zip(t.tall, spare)]; over -= sum(spare) * q
             if over < 1: break
 
 
@@ -455,7 +459,7 @@ def _smaller(bs):
 def _sum(bs): return sum(b.before + (b.n * b.pitch if isinstance(b, Para) else sum(b.tall) if isinstance(b, Table) else max(map(_sum, b.parts)) if isinstance(b, Columns) else b.bottom - b.y) for b in bs if not getattr(b, "floating", False))
 
 
-def _risk(bs): return max([min(2, .6 * sum(b.risk for b in bs if isinstance(b, Para))) * 14] + [_risk(c) for b in bs if isinstance(b, Columns) for c in b.parts])
+def _risk(bs): return max([min(28, sum(8 * b.risk if isinstance(b, Para) else b.risk for b in bs if isinstance(b, (Para, Table))))] + [_risk(c) for b in bs if isinstance(b, Columns) for c in b.parts])
 
 
 def _needs(t):
@@ -467,7 +471,21 @@ def _needs(t):
     return rows
 
 
-def _band_xml(b, out, g, no):
+def _lone(no): return re.compile(rf"(?<![\w./,]){no}(?![\w/]|[.,]\d)")
+
+
+def _slots(bands, start):
+    """Footer lines whose number really follows the page: the rest of the line is the same on another page, or there is nothing else."""
+    if start is None: return Counter()
+    return Counter(t for i, two in enumerate(bands) for ps in two for b in ps if (t := _slot(b, str(i + start))))
+
+
+def _slot(b, no):
+    t = b.lines[0].text; return _lone(no).sub("#", t, count=1) if _lone(no).search(t) else ""
+
+
+def _band_xml(b, out, g, no, slots):
+    t = _slot(b, no) if no else ""; no = no if t and (slots[t] > 1 or len(re.sub(r"\W", "", t)) < 5) else None
     p = _para(b, out, (b.base - g["L"], g["R"] - b.edge), no, 6); p.before = b.before; return p.xml()
 
 

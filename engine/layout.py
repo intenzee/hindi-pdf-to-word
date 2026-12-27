@@ -122,7 +122,7 @@ def fonts_of(pages):
         if not face:
             face, heavy, off = metrics.nearest(w); mono = {round(v, 2) for t, v in w.items() if t.isalnum()}
             if off < .02: k.bold[f] = heavy  # a font without a name, known by its widths
-            if len(mono) == 1 and len(w) > 9: face = "Courier New"
+            if len(mono) == 1 and sum(t.isalpha() for t in w) > 7: face = "Courier New"
             elif off > .06: face = "Arial" if off < 9 and re.search("sans|gothic|ui\\b|myriad|poppins|roboto|open|lato|noto(?!.*serif)|frutiger|avant", name, re.I) else face or "Times New Roman"
         both = [(v, metrics.width(t, face, k.bold[f])) for t, v in w.items() if t.isalnum()]
         r = sum(a for a, _ in both) / (sum(b for _, b in both) or 1) if len(both) > 7 else 1
@@ -148,7 +148,7 @@ def _hindi_scale(run, space, leg, bold):
 # ---------- the page's ink ----------
 @dataclass
 class Ink:
-    h: list; v: list; fills: list; odd: list  # h: [x0, x1, y, weight, colour], v: [y0, y1, x, weight, colour], fills: (x0, top, x1, bottom, colour), odd: boxes of curves
+    h: list; v: list; fills: list; odd: list; boxes: list = field(default_factory=list)  # h: [x0, x1, y, weight, colour], v: [y0, y1, x, weight, colour], fills: (x0, top, x1, bottom, colour), odd: boxes of curves, boxes: little squares to tick or write in
 
 
 def ink(page):
@@ -160,7 +160,9 @@ def ink(page):
         elif x1 - x0 < 2.6: k.v.append([y0, y1, (x0 + x1) / 2, w, c])
     def box(r, fill, line):
         x0, y0, x1, y1 = r["x0"], r["top"], r["x1"], r["bottom"]; w, h = x1 - x0, y1 - y0; col = _color(r.get("non_stroking_color")); edge = _color(r.get("stroking_color")); lw = float(r.get("linewidth") or .5)
-        if min(w, h) < 2.6:
+        if min(w, h) < 2.6 or fill and min(w, h) < 5 and max(w, h) > 200:
+            if w < h: x0 = x1 = (x0 + x1) / 2
+            else: y0 = y1 = (y0 + y1) / 2
             if fill or line: stroke(x0, y0, x1, y1, max(.25, min(w, h) if fill else lw), col if fill else edge)
             return
         if fill and col != WHITE and (col or r.get("non_stroking_color") is not None): k.fills.append((x0, y0, x1, y1, col or "000000"))
@@ -170,7 +172,17 @@ def ink(page):
     for l in page.lines:
         if min(l["x1"] - l["x0"], l["bottom"] - l["top"]) < 2.6: stroke(l["x0"], l["top"], l["x1"], l["bottom"], float(l.get("linewidth") or .5), _color(l.get("stroking_color")))
         else: k.odd.append((l["x0"], l["top"], l["x1"], l["bottom"]))
+    def framed(c): p = c.get("pts") or []; return len(p) > 4 and min(c["x1"] - c["x0"], c["bottom"] - c["top"]) > 7 and all(min(x - c["x0"], c["x1"] - x) < 1.6 or min(y - c["top"], c["bottom"] - y) < 1.6 for x, y in p)
+    odd = [c for c in page.curves if framed(c)] if len(page.curves) < 3000 else []; done = set()
+    for i, c in enumerate(odd):  # an outline drawn as two shapes, one just inside the other, is a box
+        q = next((q for q in odd[i + 1:i + 3] if all(abs(c[k] - q[k]) < 3 for k in ("x0", "x1", "top", "bottom"))), None)
+        if not q or id(c) in done: continue
+        done |= {id(c), id(q)}; b = tuple((c[k] + q[k]) / 2 for k in ("x0", "top", "x1", "bottom")); col = _color(c.get("non_stroking_color"))
+        if max(b[2] - b[0], b[3] - b[1]) < 26: k.boxes.append(b)
+        else:
+            for a in ((b[0], b[1], b[2], b[1]), (b[0], b[3], b[2], b[3]), (b[0], b[1], b[0], b[3]), (b[2], b[1], b[2], b[3])): stroke(*a, 1, col)
     for c in page.curves:
+        if id(c) in done: continue
         p = c.get("pts") or []
         if p and len(p) < 40 and all(abs(a[0] - b[0]) < .6 or abs(a[1] - b[1]) < .6 for a, b in zip(p, p[1:])) and not any(s[0] == "c" for s in c.get("path") or []):
             if len(p) <= 6 and c.get("fill"): box(c, True, False)
@@ -196,7 +208,7 @@ def _join(bits):
             if cur and b[0] - cur[1] < (5 if small else 1.6): cur[1] = max(cur[1], b[1]); cur[3] = max(cur[3], b[3]); cur[5] = max(cur[5], b[1] - b[0])
             else:
                 cur = [*b, b[1] - b[0]]; out.append(cur)
-    return [b[:5] for b in out if b[1] - b[0] > 5]
+    return [b[:5] + [b[5] < 3 and b[1] - b[0] > 30] for b in out if b[1] - b[0] > 5]  # last: made of dots
 
 
 # ---------- tables drawn with lines ----------
@@ -465,9 +477,11 @@ def _raise(segs):
 def _blanks(segs, rules, box):
     """A rule with no words on it is a blank to fill in ("Name ______")."""
     out = []; wide = max((s.x1 for s in segs), default=box[2]) - min((s.x0 for s in segs), default=box[0])
-    for x0, x1, y, *_ in rules:
-        if box[3] - box[1] > 300 and x1 - x0 > .72 * wide: continue
-        if not (box[0] - 2 <= x0 and x1 <= box[2] + 2 and box[1] <= y <= box[3]) or x1 - x0 > .75 * (box[2] - box[0]) and box[2] - box[0] > 250: continue
+    for x0, x1, y, _, _, *more in rules:
+        if not (box[0] - 2 <= x0 and x1 <= box[2] + 2 and box[1] <= y <= box[3]): continue
+        fills = more and more[0] or any(-3 < x0 - s.x1 < 12 and abs(y - s.y) < s.size * .4 for s in segs)  # dotted, or starts right after a label
+        if fills: pass
+        elif box[3] - box[1] > 300 and x1 - x0 > .72 * wide or x1 - x0 > .75 * (box[2] - box[0]) and box[2] - box[0] > 250: continue
         if any(s.x0 < x1 - 3 and s.x1 > x0 + 3 and -1 < y - s.y < s.size * .45 for s in segs): continue
         near = [s for s in segs if abs(y - s.y) < s.size * .5]
         size, y = (near[0].size * (.8 if near[0].size > 12 else 1), near[0].y) if near else (11, y - 1); n = max(3, int((x1 - x0) / (size * .5)))
@@ -746,6 +760,11 @@ def _columns(items, box):
         if running(a) and running(b):
             ya, yb = (min(map(top, a)), max(i.y for i in a)), (min(map(top, b)), max(i.y for i in b))
             if min(ya[1], yb[1]) - max(ya[0], yb[0]) > .4 * min(ya[1] - ya[0], yb[1] - yb[0]):
+                late = max(ya[0], yb[0]); early = [i for i in band if i.y <= late + 1]  # the end of the text above, not yet a column
+                if early and len({round(i.y) for i in early}) < 3:
+                    a, b = [i for i in a if i.y > late + 1], [i for i in b if i.y > late + 1]
+                    if out and out[-1][0] == "wide": out[-1][1].extend(early)
+                    else: out.append(("wide", early))
                 parts = []
                 for q in (a, b):
                     sub = _columns(q, box) if max(i.x1 for i in q) - min(i.x0 for i in q) > 300 else [("wide", q)]
@@ -771,7 +790,7 @@ class Area:
 
 def arrange(segs, objs, box, ctx, depth=0, sides=None):
     """segs: text; objs: finished tables and pictures. -> blocks from top to bottom"""
-    segs = _raise(segs + _blanks(segs, ctx.rules, box))
+    segs = _raise(segs + (_blanks(segs, ctx.rules, box) if depth < 2 else []))
     if not segs: return sorted(objs, key=lambda o: o.y)
     if not depth:
         parts = _columns(segs + objs, box)
@@ -835,7 +854,7 @@ def page_blocks(page, kinds, render=None, chars=None):
     chars = list(page.chars if chars is None else chars); turned = [c for c in chars if not c.get("upright", True)]
     seen = [c for c in chars if c.get("upright", True) and -1 < (c["x0"] + c["x1"]) / 2 < W + 1 and -1 < c["_y"] < H + 6]
     if any(c.get("render_mode") == 3 for c in seen) and sum(c.get("render_mode") != 3 for c in seen) > 30: seen = [c for c in seen if c.get("render_mode") != 3]
-    if sum(c.get("render_mode") == 3 for c in seen) > .7 * len(seen): _calm(seen)
+    if not read and any((m["x1"] - m["x0"]) * (m["bottom"] - m["top"]) > .6 * W * H for m in page.images) and len({round(c["size"], 1) for c in seen}) > 12: _calm(seen); seen = [c for c in seen if "_drop" not in c]
     k = ink(page) if len(page.rects) + len(page.lines) + len(page.curves) < 60000 else Ink([], [], [], [])
     k.h = [b for b in k.h if b[1] > 0 and b[0] < W and 0 <= b[2] <= H]; k.v = [b for b in k.v if b[1] > 0 and b[0] < H and 0 <= b[2] <= W]
     on = lambda c, b: b[0] <= c["x0"] + 1 and c["x1"] <= b[2] + 2 and b[1] <= c["_y"] - 1 <= b[3]; plain = []
@@ -846,6 +865,8 @@ def page_blocks(page, kinds, render=None, chars=None):
             elif not ground and not any(on(c, (m["x0"], m["top"], m["x1"], m["bottom"])) for m in page.images) and c.get("render_mode") != 2 and not k.odd: continue
         plain.append(c)
     seen = plain
+    for b in k.boxes:
+        s = b[3] - b[1]; seen.append(dict(text="☐", x0=b[0], x1=b[2], _y=b[3] - s * .24, size=s, fontname="blank", _s=(max(6, round(s)), False, False, False, None, "Segoe UI Symbol", False, False, "", False)))
     gs, free, frame = grids(k, W, H)
     figs = figures(page, k, gs, seen, W, H) if render else []
     inside = lambda x, y, b: b[0] <= x <= b[2] and b[1] <= y <= b[3]
@@ -853,7 +874,10 @@ def page_blocks(page, kinds, render=None, chars=None):
     if figs:
         seen = [c for c in seen if not any(inside((c["x0"] + c["x1"]) / 2, c["_y"] - c["size"] * .3, b) for b in figs)]
         free = [r for r in free if not any(b[0] - 3 <= r[0] and r[1] <= b[2] + 3 and b[1] - 3 <= r[2] <= b[3] + 3 for b in figs)]
-    pics = [Picture(d, b[0], b[2] - b[0], b[3] - b[1], b[1], b[3]) for b in figs if (d := render(b))]
+    pics = [Picture(d, b[0], b[2] - b[0], b[3] - b[1], b[1], b[3], floating=b[1] > .94 * H and b[3] - b[1] < .05 * H) for b in figs if (d := render(b))]
+    if sum((b[2] - b[0]) * (b[3] - b[1]) for b in figs) > .5 * W * H and len(k.odd) > 100:  # a map or a poster: its words belong to the drawing
+        whole = render((0, 0, W, H))
+        if whole: return [Picture(whole, 0, W, H, 0, H, floating=True)], False
     ctx = Area(kinds, free, k.fills, [(u["uri"], u["x0"], u["top"], u["x1"], u["bottom"]) for u in page.hyperlinks if u.get("uri")] if hasattr(page, "hyperlinks") and not read else [])
     # hand every letter, picture and inner table to the smallest cell that holds it
     cells = [(gi, ci, g.box(c)) for gi, g in enumerate(gs) for ci, c in enumerate(g.cells)]; by_grid = sorted(range(len(gs)), key=lambda i: (gs[i].x1 - gs[i].x0) * (gs[i].bottom - gs[i].y))
@@ -911,13 +935,25 @@ def page_blocks(page, kinds, render=None, chars=None):
 
 
 def _calm(chars):
-    """Text hidden behind a scan has a size of its own for every word. Give each line one size, and the body one size."""
-    rows = defaultdict(list)
-    for c in chars: rows[round(c["_y"] / 4)].append(c)
-    size = {k: st.median(c["size"] for c in r) for k, r in rows.items()}; body = st.median(size[k] for k, r in rows.items() for _ in r)
-    for k, r in rows.items():
-        lone = sum(not c["text"].isspace() for c in r) < 12  # a few letters measure badly
-        for c in r: c["size"] = body if lone or .6 * body < size[k] < 1.45 * body else size[k]
+    """Text hidden behind a scan has its own size and height for every word, and the paper lies a little askew.
+    Put the words of a line on one level, give each line one size, and the body one size."""
+    words, last = [], None
+    for c in chars:
+        if last is None or c["text"].isspace() or abs(c["_y"] - last["_y"]) > 1 or not -2 < c["x0"] - last["x1"] < 2: words.append([])
+        words[-1].append(c); last = c
+    words = [w for w in words if any(not c["text"].isspace() for c in w)]; body = .95 * st.median(c["size"] for w in words for c in w); rows = []
+    for w in sorted(words, key=lambda w: w[0]["x0"]):  # left to right, each word joins the row whose latest word is level with it
+        y = w[0]["_y"]; x0 = w[0]["x0"]; near = [r for r in rows if abs(r[-1][0]["_y"] - y) < .45 * body and r[-1][-1]["x1"] < x0 + 2]
+        if near: min(near, key=lambda r: (abs(r[-1][0]["_y"] - y), -r[-1][-1]["x1"])).append(w)
+        else: rows.append([w])
+    few = [r for r in rows if sum(map(len, r)) <= 2]  # single letters one just under another: a slanting signature or date
+    for r in few:
+        if any(q is not r and abs(q[0][0]["_y"] - r[0][0]["_y"]) < .6 * body and abs(q[0][0]["x0"] - r[0][0]["x0"]) < 2 * body for q in few): rows.remove(r); [c.update(_drop=True) for w in r for c in w]
+    for r in rows:
+        cs = [c for w in r for c in w if not c["text"].isspace()]; size, y = st.median(c["size"] for c in cs), st.median(c["_y"] for c in cs)
+        if len(cs) < 12 or .8 * body < size < 1.28 * body: size = body  # a few letters measure badly
+        for w in r:
+            for c in w: c["size"], c["_y"] = size, y
 
 
 def _tick(g):
