@@ -17,8 +17,9 @@ _HINDI = re.compile("[\u0900-\u097f]")
 _BLANK = " \t\n\r\xa0\xad\u200b\u200c\u200d"
 DEBUG = 0
 _DEVA = dict(zip("0123456789", "०१२३४५६७८९"))
+_ODD = re.compile(f"^\u094d{_C}.|{I}.|[\u0915-\u0939\u093e-\u094c\u0900-\u0903]{_C}")  # no one shape holds the end of a letter and the start of the next
 _LEADER = set("._…-")
-_LEN = (.02, .012, .005, .0015, .0004)
+_LEN = (.02, .012, .005, .004, .001, .001)
 
 
 def _drawn(text, late):
@@ -105,11 +106,13 @@ class _Shapes:
 
     def prior(s, g, t):
         c = s.claim[g]; k = s.kin.get((s.home[g[0]], g[1]))
-        if k: return .7 if t == k else .1 * _LEN[min(len(t), 4)]  # the bold or slanted cut of a font keeps the numbers of its shapes
-        if c is None: return (.05, .03, .02, .008, .003)[min(len(t), 4)]
+        if _ODD.search(t) and t != k: return .0001
+        if not t and g not in s.flat: return .003
+        if k: return .7 if t == k else .1 * _LEN[min(len(t), 5)]  # the bold or slanted cut of a font keeps the numbers of its shapes
+        if c is None: return (.05, .03, .02, .015, .005, .005)[min(len(t), 5)]
         if t == c or t == _DEVA.get(c): return .6
         if not _HINDI.search(c.replace(I, "ि")): return .002 if t else .004
-        return _LEN[min(len(t), 4)]
+        return _LEN[min(len(t), 5)]
 
     def score(s, g, t):
         k = g, t
@@ -125,8 +128,8 @@ class _Shapes:
         for n, g in enumerate(shapes):
             new, left = {}, len(shapes) - n - 1
             for j, (v, way) in best.items():
-                for k in range(min(5, len(text) - j + 1)):
-                    if len(text) - j - k > 4 * left: continue
+                for k in range(min(6, len(text) - j + 1)):
+                    if len(text) - j - k > 5 * left: continue
                     t = v + s.score(g, text[j:j + k])
                     if j + k not in new or t > new[j + k][0]: new[j + k] = (t, (way, text[j:j + k]))
             best = new
@@ -159,13 +162,14 @@ class _Shapes:
         t = max({*v, c} - {None}, key=lambda t: (v[t] + .8 * s.prior(g, t)) * s.prior(g, t) ** .1 * (1 if t else .5)); n, all_ = v[t], sum(v.values())
         if t == ":" and c != ":": t = "ः"
         if c and re.search("[ळऱ]", c): return c, True  # Marathi letters the picture reader does not know
-        if c in _DEVA: return _DEVA[c] if g[0] in s.deva else c, True
-        if plain and not (n >= 5 and n / all_ > .8 and _HINDI.search(t.replace(I, "ि"))): return c, True  # English letters, figures and dots are nearly always told truly
+        if c in _DEVA and (v[c] or v[_DEVA[c]] or n > 1 and not _HINDI.search(t.replace(I, "ि"))): return _DEVA[c] if g[0] in s.deva else c, True
+        if plain and not (_HINDI.search(t.replace(I, "ि")) and (n >= 5 and n / all_ > .8 or not v[c])): return c, True  # English letters, figures and dots are nearly always told truly
         return t, n / all_ >= .7 and (n >= 2 or t in (c, kin)) or t == c and all_ < 2
 
 
 def _claim(c):
-    t = _clean(c["text"]); return None if t.startswith("(cid:") or not t.strip(_BLANK) or "\ue000" <= t[0] <= "\uf8ff" or t == "\ufffd" else t.replace("ि", I)
+    """What the file says of a shape; nothing if it is unusable (some programs give the whole syllable to its first shape)."""
+    t = _clean(c["text"]); return None if re.search("[\u0915-\u0939].*[\u093e-\u094c\u0900-\u0903]", t) or t.startswith("(cid:") or not t.strip(_BLANK) or "\ue000" <= t[0] <= "\uf8ff" or t == "\ufffd" else t.replace("ि", I)
 
 
 def second_look(places, shot, reader):
@@ -202,7 +206,7 @@ def mend(pages, read, look=None):
                 if c["x1"] - c["x0"] < .05 * c["size"]: s.flat.add(_key(c))
         for i, r in match[p].items():
             t = _clean(r["text"])
-            if len(runs[p][i]) < 30 and len(t) <= 4 * len(runs[p][i]) and not r.get("_unsure"): pairs[tuple(map(_key, runs[p][i])), t] += 1
+            if len(runs[p][i]) < 30 and len(t) <= 5 * len(runs[p][i]) and not r.get("_unsure"): pairs[tuple(map(_key, runs[p][i])), t] += 1
     s.home = _homes(s.claim)
     odd, seen = Counter(), Counter()  # English letters in the middle of Hindi words are not English letters
     hindi = lambda c: (t := s.claim[_key(c)]) and _HINDI.search(t.replace(I, "ि"))
