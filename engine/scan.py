@@ -73,6 +73,7 @@ def _lines(grey, k):
             if h > max(5 * k, .03 * w): continue
             under = u[min(H - 1, y + h + 1):y + h + int(2.2 * k), x:x + w]  # Hindi letters hang from their head-line; nothing hangs from a drawn line
             if flat and w < 200 * k and under.size and under.any(0).mean() > .16: continue
+            if not flat and w < 60 * k and max(u[max(0, y - int(2 * k)):max(1, y - 1), x:x + w].any(0).mean(), under.any(0).mean() if under.size else 0) > .2: continue  # a letter's stem has the letter beside it
             keep.append((x, y + h / 2, x + w, y + h / 2, h))
         joined = []
         for q in sorted(keep):  # faint or slanted lines come in pieces
@@ -103,8 +104,8 @@ def _tables(hs, vs, shape, k):
     out = []
     for X, Y, W, H, _ in _comps(m):
         inn = lambda q: [b for b in q if X <= b[0] < X + W and Y <= b[1] < Y + H]
-        h, v = inn(hs), inn(vs); near = lambda x, y: any(q[0] - 4 * k <= x <= q[0] + q[2] + 4 * k and abs(q[1] - y) < 5 * k for q in h)
-        v = [b for b in v if near(b[0], b[1]) + near(b[0], b[1] + b[3]) + (b[3] > 60 * k) >= 2]  # a wall runs from line to line; letter stems do not
+        h, v = inn(hs), inn(vs); met = lambda b: sum(q[0] - 12 * k <= b[0] <= q[0] + q[2] + 12 * k and b[1] - 6 * k < q[1] < b[1] + b[3] + 6 * k for q in h)
+        v = [b for b in v if met(b) + (b[3] > 60 * k) >= 2]  # a wall runs from line to line; letter stems do not
         if len(h) < 2 or len(v) < 2 or W < 60 * k or H < 14 * k: continue
         def axis(q):
             o = []
@@ -177,7 +178,7 @@ def _tidy(ws):
         if t in ("|", "।", "I", "l") and (t != "I" and t != "l" or hindi and w[5] < 80):
             if hindi: out[-1] = (before[0] + "।", before[1], before[2], w[1] + w[3] - before[1], *before[4:])
             continue
-        t = re.sub(r"(?<=[\u0900-\u0965])[|]+$", "।", t); t = re.sub(r"^(\(?\d{1,2})[-—–]+[.,]*$", r"\1-", t); out.append((t, *w[1:]))
+        t = re.sub(r"(?<=[\u0900-\u0965])[|]+$", "।", t).replace(",/", "/").replace("//", "/" if not "http" in t else "//").replace("।।", "।"); t = re.sub(r"(?<=[\u0900-\u097f])\.{3}$", "", t); t = re.sub(r"^(\(?\d{1,2})[-—–]+[.,]*$", r"\1-", t); out.append((t, *w[1:]))
     return out
 
 
@@ -295,10 +296,11 @@ def read(image, k):
     for (home, _), r in rows.items():
         if home >= 0: inn.setdefault(next(n for n, t in enumerate(tabs) if cells[home] in t.cells), []).extend(w[4] for w in r if len(w[0]) > 1 and re.search(r"\w", w[0]))
     for (home, _), r in rows.items():
-        r.sort(key=lambda w: w[1]); h = st.median(w[4] for w in r); n = len(" ".join(w[0] for w in r)); size = body if h < 1.25 * tall else round(min(fit(r), body * h / tall * 1.15)) if n > 5 else round(body * h / tall); y = st.median(w[2] + w[4] for w in r) - size * .2; parts = [[r[0]]]
+        r.sort(key=lambda w: w[1]); h = st.median([w[4] for w in r if w[5] > 60 and len(w[0]) > 1] or [w[4] for w in r]); n = len(" ".join(w[0] for w in r)); size = body if h < 1.25 * tall else round(min(fit(r), body * h / tall * 1.15)) if n > 5 else round(body * h / tall); y = st.median(w[2] + w[4] for w in r) - size * .2; parts = [[r[0]]]
         full = home < 0 and r[0][1] < lo + 6 * size and r[-1][1] + r[-1][3] > hi - 2 * size  # a justified line has wide gaps, but it is one line
         for p, w in zip(r, r[1:]): parts.append([w]) if w[1] - p[1] - p[3] > (4 if full and sum(len(v[0]) for v in parts[-1]) > 5 else 2.2) * size else parts[-1].append(w)
         if home >= 0: v = inn[next(n for n, t in enumerate(tabs) if cells[home] in t.cells)]; size = min(body, max(6, round(2 * body * st.median(v) / tall) / 2)) if v else body; size = max(6, .75 * size, min(size, int(2 * (cells[home][2] - cells[home][0] - 9) / 1.06 / max(_wide(" ".join(w[0] for w in q)) for q in parts)) / 2))  # a cell's line must fit the cell
+        if home < 0 and n > 5: size = max(6, min(size, max(body if h < 1.25 * tall else 6, int(2 * (hi + 4 - r[0][1]) / _wide(" ".join(w[0] for w in r)) / 1.03) / 2)))
         for q in parts:
             fat = st.median(thick[id(w)] for w in q) > 1.22 * usual; heavy = [thick[id(w)] > 1.25 * max(usual, st.median(thick[id(v)] for v in q) if len(q) < 4 else sorted(thick[id(v)] for v in q)[len(q) // 3]) and len(w[0]) > 1 for w in q]; spans = []
             line = [any(x / k < w[1] + w[3] / 2 < (x + l) / k and -2 < yy / k - y < .5 * size for x, yy, l, _ in flat) for w in q]; allund = sum(line) >= .5 * len(q)
@@ -315,7 +317,7 @@ def read(image, k):
     H, W = ink.shape; edges = [0] + [v for t in sorted(out, key=lambda t: t.y) for v in (t.y, t.bottom)] + [H / k]
     if free:
         x0 = min(s.x0 for s in free); x1 = max(s.x1 for s in free)
-        for p, q in zip(edges[::2], edges[1::2]): out += layout.blocks([s for s in free if p <= s.y - s.size * .3 < q], [], (x0, p, x1, q), edges=(x0, x1))
+        for p, q in zip([0] + edges[1:-1:2], edges[1::2]): out += layout.blocks([s for s in free if p <= s.y - s.size * .3 < q], [], (x0, p, x1, q), edges=(x0, x1))
     for p in [b for b in out if isinstance(b, layout.Para)]: p.exact = True; p.pitch = max(p.pitch, 1.2 * p.lines[0].size)
     for t in [b for b in out if isinstance(b, layout.Table)]:
         fit = (H / k - 40 - max(14, t.y)) / (t.bottom - t.y)
@@ -324,5 +326,11 @@ def read(image, k):
             for c in [c for c in row if c and c[0]]:  # text must not make its row taller than it was
                 room = sum(t.heights[i:i + c[2]]) / sum(len(p.lines) for p in c[0])
                 for p in c[0]: p.exact = True; p.pitch = max(1.04 * p.lines[0].size, min(p.pitch, room))
-    out.sort(key=lambda b: b.y)
+    out.sort(key=lambda b: b.y); low = max((b.y + b.pitch * (len(b.lines) - 1) if isinstance(b, layout.Para) else b.bottom for b in out), default=0); top = out[0].y if out else 0
+    if low > H / k - 60:  # a full page: draw everything up a little, so a line that wraps does not start a new page
+        f = (H / k - 60 - top) / max(1, low - top); f = max(.9, f)
+        for b in out:
+            b.y = top + (b.y - top) * f
+            if isinstance(b, layout.Para): b.pitch = max(1.12 * b.lines[0].size, b.pitch * f)
+            else: b.bottom = top + (b.bottom - top) * f; b.heights = [v * f for v in b.heights]
     return shots[:20] + [_photo(a, m, k, own) for m in marks[:20]] + out, ws, st.mean(w[5] for w in ws)
