@@ -149,7 +149,7 @@ def _tables(hs, vs, shape, k):
 
 def _wide(t):
     """Rough printed width of the text at 1 pt, to find the type size that fills the same line"""
-    return sum(.27 if c == " " else 0 if c in "\u0901\u0902\u0941\u0942\u0943\u0947\u0948" else -.2 if c == "\u094d" else .27 if "\u093e" <= c <= "\u094c" else .62 if "\u0900" <= c <= "\u097f" else .55 if c.isalnum() else .3 for c in t)
+    return sum(.27 if c == " " else 0 if c in "\u0901\u0902\u0941\u0942\u0943\u0947\u0948" else -.2 if c == "\u094d" else .27 if "\u093e" <= c <= "\u094c" else .62 if "\u0900" <= c <= "\u097f" else .46 if c.islower() else .68 if c.isupper() else .5 if c.isdigit() else .3 for c in t)
 
 
 def _tone(c): return "%02X%02X%02X" % tuple(int(min(255, round(v / 32) * 32)) for v in c)
@@ -200,7 +200,7 @@ def _rupee(ws, ink, k):
     """The reader has no rupee sign and turns it into a figure (₹50 became 250). The sign has two bars across its top; no figure has."""
     out = []
     for w in ws:
-        if re.search(r"^\W?[^\W_][0-9]", w[0]) and w[5] < 99:
+        if re.search(r"^\W?[^\W_][0-9]", w[0]) and w[5] < 93 and not re.fullmatch(r"\d{1,3}[.)]", w[0]):  # not a serial number
             z = ink[max(0, int((w[2] - 1) * k)):int((w[2] + w[4] + 1) * k), max(0, int((w[1] - 1) * k)):int((w[1] + w[3] + 1) * k)]; c = [b for b in _comps(z) if b[3] > .45 * z.shape[0]] if z.size else []
             if len(c) > 1:
                 x, y, u, h, _ = min(c, key=lambda b: b[0]); top = z[y:y + int(.42 * h), x:x + u].mean(1) > .8; starts = np.flatnonzero(np.diff(np.r_[0, top.astype(int)]) == 1)
@@ -237,14 +237,19 @@ def _cells(tabs, text, ws, k):
     with ThreadPoolExecutor(2) as pool: both = list(pool.map(lambda q: ocr.words(big, k, 6, q), ("eng+hin", "hin")))
     digits = lambda v: "".join(re.findall(r"\d", " ".join(w[0] for w in sorted(v, key=lambda w: (round(w[2] / 6), w[1])))))
     sure = lambda v: sum((w[5] + 12 * _known(w[0]) - 15 * bool(re.search("[A-Za-z]", w[0]))) * len(w[0]) for w in v) / max(1, sum(len(w[0]) for w in v))
+    roman = lambda t: bool(re.search("[A-Za-z]{2}", t))
     for a, b, c, at in spots:
+        col = [roman(w[0]) for w in ws if c[0] < w[1] + w[3] / 2 < c[2] and re.search(r"[^\W\d_]", w[0])]; english = len(col) > 3 and sum(col) > .6 * len(col)
         old = [w for w in ws if _in(w, c)]
-        views = [v for v in [old] + [[(w[0], w[1] - 12 + at[0], w[2] - a / k + at[1], *w[3:6], ("cell", *c, w[6])) for w in got if a / k - 3 < w[2] + w[4] / 2 < b / k + 3 and w[5] > 20] for got in both] if v]
+        views = [v for v in [old] + [[] if english and got is both[1] else [(w[0], w[1] - 12 + at[0], w[2] - a / k + at[1], *w[3:6], ("cell", *c, w[6])) for w in got if a / k - 3 < w[2] + w[4] / 2 < b / k + 3 and w[5] > 20] for got in both] if v]
         if not views: continue
         best = max(views, key=sure); nums = [digits(v) for v in views]
         if nums.count(digits(best)) < 2 and max(nums, key=nums.count) and nums.count(max(nums, key=nums.count)) > 1: best = max((v for v in views if digits(v) == max(nums, key=nums.count)), key=sure)  # two readings outvote one on a number
         if nums.count(digits(best)) < 2 and len(digits(best)) < max(map(len, nums)): best = max((v for v in views if len(digits(v)) == max(map(len, nums))), key=sure)  # never lose a figure
         if nums.count(digits(best)) < 2 and digits(best) and len(views) > 1: best = [(*w[:5], min(w[5], 30), w[6]) if re.search(r"\d", w[0]) else w for w in best]  # readers disagree: show it as doubtful
+        if english and any(re.search("[\u0900-\u097f]", w[0]) for w in best):
+            v = ocr.words(cv2.copyMakeBorder(big[max(0, a - 8):b + 8], 20, 20, 0, 0, cv2.BORDER_CONSTANT, value=255), k, 7, "eng")
+            if v and st.mean(w[5] for w in v) > 50: best = [(w[0], w[1] - 12 + at[0], at[1], w[3], (b - a) / k, w[5], ("eng", *c)) for w in v]
         ws = [w for w in ws if not _in(w, c)] + best
     return ws
 
@@ -353,7 +358,7 @@ def read(image, k):
     for w in ws:
         z = ink[int(w[2] * k):int((w[2] + w[4]) * k), int(w[1] * k):int((w[1] + w[3]) * k)]; d = cv2.distanceTransform(z.astype(np.uint8), cv2.DIST_L2, 3) if z.size else np.zeros(1); thick[id(w)] = float(np.percentile(d[d > 0], 80)) / w[4] ** .5 if (d > 0).any() else 0
     for kind in (True, False):  # figures and letters have different stroke widths, so each is judged against its own kind
-        v = [thick[id(w)] for w in ws if bool(re.search("[\u0900-\u097f]", w[0])) == kind and len(w[0]) > 1]; mid = st.median(v) if len(v) > 5 else 0
+        v = [thick[id(w)] for w in ws if bool(re.search("[\u0900-\u097f]", w[0])) == kind and len(w[0]) > 1]; lo, hi = np.percentile(v, (20, 80)) if v else (1, 1); mid = (lo * 1.08 if hi > 1.35 * lo else st.median(v)) if len(v) > 5 else 0  # two clear groups: the thin one is the normal one
         for w in ws:
             if mid and bool(re.search("[\u0900-\u097f]", w[0])) == kind: thick[id(w)] /= mid
             elif len(v) <= 5 and bool(re.search("[\u0900-\u097f]", w[0])) == kind: thick[id(w)] = 1
@@ -366,10 +371,10 @@ def read(image, k):
         for p in names[max(0, n - 6):n]:
             if p in rows and q in rows and p[0] == q[0] and abs(level(rows[p]) - level(rows[q])) < .3 * tall and all(u[1] + u[3] <= v[1] + 2 or v[1] + v[3] <= u[1] + 2 for u in rows[p] for v in rows[q]): rows[q] = rows.pop(p) + rows[q]
     fit = lambda r: max(6, min(40, (r[-1][1] + r[-1][3] - r[0][1]) / max(.5, _wide(" ".join(w[0] for w in r)))))
-    long = [fit(r) for r in rows.values() if len(r) > 4] or [fit(r) for r in rows.values()]; body = round(st.median(long) * 2) / 2; segs = []
+    long = [fit(r) for r in rows.values() if len(r) > 4]; high = lambda w: w[4] * (1 if re.search("[\u0900-\u097f]", w[0]) else 1.3); usual_high = st.median(high(w) for w in ws)  # figures are shorter than Hindi letters of the same size
+    body = max(6, min(30, round(2 * (st.median(long) if len(long) > 2 else 1.1 * usual_high)) / 2)); segs = []
     flat = [b for b in hs if not any(t.bbox[0] - 3 <= b[0] / k and (b[0] + b[2]) / k <= t.bbox[2] + 3 and t.bbox[1] - 3 <= b[1] / k <= t.bbox[3] + 3 for t in tabs)]
     lo, hi = min(w[1] for w in ws), max(w[1] + w[3] for w in ws)
-    high = lambda w: w[4] * (1 if re.search("[\u0900-\u097f]", w[0]) else 1.3); usual_high = st.median(high(w) for w in ws)  # figures are shorter than Hindi letters of the same size
     inn = {}  # one type size per table, so cells look alike
     for (home, _), r in rows.items():
         if home >= 0: inn.setdefault(next(n for n, t in enumerate(tabs) if cells[home] in t.cells), []).extend(high(w) for w in r if len(w[0]) > 1 and re.search(r"\w", w[0]))
