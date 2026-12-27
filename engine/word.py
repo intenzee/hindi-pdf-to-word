@@ -57,6 +57,11 @@ def _plan(b, width):
         long = max(sum(metrics.width(s.text, _face(s), s.bold) * _size(s) for s in l.segs[0].spans) for l in b.lines)
         if long < width: b.left = min(b.left, width - long - .5)
     n = _rows_needed(b, width); had = len(b.lines)
+    if n > had and (lead := [s for s in ss if s.text.count("_") > 12]):  # shorten the blank to fill in, not the letters
+        for _ in range(60):
+            s = max(lead, key=lambda s: s.text.count("_"))
+            if n <= had or s.text.count("_") <= 12: break
+            i = s.text.rindex("___"); s.text = s.text[:i] + s.text[i + 2:]; n = _rows_needed(b, width)
     if n > had:
         for k in (99, 98, 97, 96, 95):
             if _rows_needed(b, width, k) <= had: b.squeeze = k; n = had; break
