@@ -4,7 +4,7 @@ import cv2, numpy as np, pytest
 from docx import Document
 from docx.oxml.ns import qn
 from PIL import Image
-from engine import ocr, scan
+from engine import layout, ocr, scan
 from engine.convert import convert
 
 HERE = pathlib.Path(__file__).parent / "samples"
@@ -110,3 +110,13 @@ def test_dense_page_is_cut_at_its_gutters():
             for w in range(0, 360, 60): g[y:y + 12, x + w:x + w + 48] = 0
     boxes = scan._pieces(g, 2); assert len(boxes) >= 2 and all(b[2] <= 226 or b[0] >= 205 for b in boxes)
     assert sum((g[int(b[1] * 2):int(b[3] * 2), int(b[0] * 2):int(b[2] * 2)] == 0).sum() for b in boxes) == (g == 0).sum()
+
+
+def test_list_numbers_change_only_on_proof():
+    def run(*texts):
+        segs = [layout.Seg(50, 200, 100 + 20 * n, 12, [layout.Span(t, 12, False)]) for n, t in enumerate(texts)]; scan._serials(segs); return [s.spans[0].text for s in segs]
+    assert run("10. a", "14. b", "12. c") == ["10. a", "11. b", "12. c"]
+    assert run("5. a", "6. b", "8. c") == ["5. a", "6. b", "8. c"]  # the 7 was not read: 8 stays 8
+    assert run("1. a", "2. b", "3. c", "1. d", "2. e") == ["1. a", "2. b", "3. c", "1. d", "2. e"]
+    assert run("(i) a", "(11) b", "(iii) c", "(iv) d") == ["(i) a", "(ii) b", "(iii) c", "(iv) d"]
+    assert run("(10) a", "(11) b", "(12) c") == ["(10) a", "(11) b", "(12) c"]

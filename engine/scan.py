@@ -82,7 +82,7 @@ def _clean(image, k):
     turn = lambda q, t, bg, c: cv2.warpAffine(q, cv2.getRotationMatrix2D((c[1] / 2, c[0] / 2), t, 1), c[::-1], borderValue=bg)
     sharp = lambda t: float((np.diff(turn(s, t, 0, (h, w)).sum(1)) ** 2).sum()); t = max(np.arange(-4, 4.1, .25), key=sharp)
     if abs(t) >= .25 and sharp(t) > 1.05 * sharp(0): a = turn(a, float(t), (255,) * 3, a.shape[:2]); ink = a.min(2) < 150
-    a = _flatten(a, k); ink = a.min(2) < 150
+    a = _plumb(_flatten(a, k), k); ink = a.min(2) < 150
     H, W = ink.shape; _, lab, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
     dust = stats[:, 4] < .5 * k * k
     if dust.sum() > 1500: a[_grow(dust[lab], 3) & ~_grow((~dust)[lab] & ink, 3)] = 255  # a photocopy full of specks
@@ -91,6 +91,16 @@ def _clean(image, k):
         hole = side and 7 * k < w < 28 * k and .6 < w / h < 1.6 and n > .62 * w * h and ink[max(0, y - int(6 * k)):y + h + int(6 * k), max(0, x - int(6 * k)):x + w + int(6 * k)].sum() < 1.15 * n and _round(lab[y:y + h, x:x + w] == i) and np.ptp(a[y + h // 2, x + w // 2].astype(int)) < 60
         if edge and (max(w, h) > 30 * k and n > .25 * w * h or n > .7 * w * h) or hole: a[y:y + h, x:x + w][_grow(lab[y:y + h, x:x + w] == i, 5)] = 255
     return a
+
+
+def _plumb(a, k):
+    """Table walls that lean although the lines are level: push the page back until they stand straight"""
+    s = cv2.resize((a.min(2) < 150).astype(np.float32), None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA); h, w = s.shape
+    walls = cv2.morphologyEx((s > .2).astype(np.uint8), cv2.MORPH_OPEN, np.ones((int(5 * k), 1), np.uint8)).astype(np.float32)  # upright strokes longer than a letter
+    if walls.sum() < 1.5 * h: return a
+    lean = lambda z, t, bg: cv2.warpAffine(z, np.float32([[1, t, -t * z.shape[0] / 2], [0, 1, 0]]), z.shape[1::-1], borderValue=bg)
+    sharp = lambda t: float((lean(walls, t, 0).sum(0) ** 2).sum()); t = max(np.arange(-.04, .0401, .002), key=sharp)
+    return lean(a, float(t), (255,) * 3) if abs(t) >= .004 and sharp(t) > 1.2 * sharp(0) else a
 
 
 def _flatten(a, k):
@@ -292,13 +302,20 @@ STATE = re.compile(r"^\W*[उम]0?\s?प्र[0०]?")
 
 
 def _serials(segs):
-    """A list number that breaks a run (10, 14, 12) is a misreading: its neighbours say what it was"""
+    """A list number is corrected only when the numbers just before and after it leave one answer (10, 14, 12 -> 11)"""
     first = [(s, m) for s in segs if (m := re.match(r"^(\(?)(\d{1,3})([.,)])(?!\d)", s.spans[0].text))]; num = [int(m[2]) for _, m in first]
     old = sum("०" <= m[2][0] <= "९" for _, m in first) > .5 * len(first)  # the list is numbered १, २, ३
-    for i, (s, m) in enumerate(first):
-        want = [num[j] - j + i for j in (i - 2, i - 1, i + 1, i + 2) if 0 <= j < len(num) and first[j][1][1] == m[1]]; n = max(want, key=want.count, default=0)
-        if n < 1 or want.count(n) < 2 or want.count(n) < len(want) - 1 or n == num[i] and (not old or m[2][0] >= "०"): continue
+    for i in range(1, len(first) - 1):
+        s, m = first[i]; n = num[i - 1] + 1; same = all(first[q][1][1] == m[1] for q in (i - 1, i + 1))
+        if not same or num[i + 1] != n + 1 or n == num[i] and (not old or m[2][0] >= "०"): continue
         s.spans[0].text = m[1] + (str(n).translate(str.maketrans("0123456789", "०१२३४५६७८९")) if old else str(n)) + m[3] + s.spans[0].text[m.end():]; num[i] = n
+    form = lambda m: m[1] + m[2].replace("1", "i").replace("l", "i") + m[3]; roman = [(s, m) for s in segs if (m := re.match(r"^(\()([ivxIVX1l]{1,6})(\))", s.spans[0].text))]
+    if sum(bool(re.search("[ivxIVX]", m[2])) for _, m in roman) < 3: return  # (i), (ii), (iii): the reader takes a small i for 1
+    word = lambda n: "x" * (n // 10) + ("", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix")[n % 10]; order = {word(n): n for n in range(1, 40)}; at = [order.get(form(m)[1:-1].lower()) for _, m in roman]
+    for i, (s, m) in enumerate(roman):
+        t = form(m)
+        if 0 < i < len(roman) - 1 and at[i - 1] and at[i + 1] == at[i - 1] + 2 and at[i] != at[i - 1] + 1: t = f"({word(at[i - 1] + 1)})"; at[i] = at[i - 1] + 1
+        s.spans[0].text = t + s.spans[0].text[m.end():]
 
 
 def _tidy(ws):
@@ -496,7 +513,7 @@ def read(image, k):
     for x, y, w, h in frame: shots.append(_photo(a, (x - 3 * k, y - 3 * k, x + w + 3 * k, y + h + 3 * k), k, drawn))  # a frame round the page, side by side
     tint = ink & ~drawn & ((hue := a.max(2).astype(int) - a.min(2)) > max(36, min(60, (np.median(hue[ink]) if ink.any() else 0) + 30)))
     if tint.any():  # a pen stroke is one piece, even where the ink looks black
-        _, lab = cv2.connectedComponents((ink & ~drawn).astype(np.uint8)); size = np.bincount(lab.ravel()); part = np.bincount(lab.ravel(), tint.ravel()) / np.maximum(1, size); part[0] = 0; tint = (part > .3)[lab]
+        _, lab = cv2.connectedComponents((ink & ~drawn).astype(np.uint8)); size = np.bincount(lab.ravel()); part = np.bincount(lab.ravel(), tint.ravel()) / np.maximum(1, size); part[0] = 0; tint = (part > .3)[lab] & ~((part < .85)[lab] & (a.max(2) < 105) & (hue < 40))  # but black letters under a pen stroke stay letters
     for x0, y0, x1, y1, _ in bands: tint[y0:y1, x0:x1] = False
 
     pen = np.zeros(ink.shape, bool)
