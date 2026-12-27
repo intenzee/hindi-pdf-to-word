@@ -1,0 +1,44 @@
+(() => {
+  const W = JSON.parse(document.getElementById('words').textContent), $ = (s, r = document) => r.querySelector(s);
+  const say = (t, o = {}) => t.replace(/\{(\w+)\}/g, (_, k) => o[k] ?? '');
+  const pdf = $('#pdf'), text = $('#text');
+  if (pdf) {
+    const drop = $('.drop', pdf), input = $('#file'), state = $('.state', pdf), msg = $('.msg', pdf), work = $('.work', pdf), notes = $('.notes', pdf), save = $('.save', pdf), again = $('.again', pdf), left = $('#left'), rules = left.textContent;
+    let link, running = false;
+    const count = n => { left.textContent = n > 0 ? rules + ' ' + say(W.left, { n }) + (W.left.endsWith('today') ? '.' : '।') : W.none; };
+    const show = (t, bad) => { drop.hidden = true; state.hidden = false; state.classList.toggle('bad', !!bad); msg.textContent = t; };
+    const reset = () => { drop.hidden = false; state.hidden = true; input.value = ''; input.focus(); };
+    const fail = (code, o) => { work.hidden = true; again.hidden = false; show(say(W.err[code] || W.err.failed, o), true); };
+    const send = async f => {
+      if (!f || running) return;
+      running = true; notes.replaceChildren(); save.hidden = again.hidden = true; if (link) URL.revokeObjectURL(link);
+      if (f.size > 40e6) { running = false; return fail('too_big'); }
+      show(say(W.working, { f: f.name })); work.hidden = false; const slow = setTimeout(() => { msg.textContent = W.slow; }, 6000);
+      try {
+        const body = new FormData(); body.append('file', f);
+        const r = await fetch('/api/convert', { method: 'POST', body });
+        if (!r.ok) { const e = await r.json().catch(() => ({ code: r.status === 413 ? 'too_big' : 'failed' })); fail(e.code, e); if (e.code === 'limit') count(0); return; }
+        const i = JSON.parse(r.headers.get('X-Report')); link = URL.createObjectURL(await r.blob());
+        clearTimeout(slow); work.hidden = true; show(W.done);
+        const add = t => { const li = document.createElement('li'); li.textContent = t; notes.append(li); };
+        if (i.fixed) add(say(W.fixed, { n: i.fixed, p: i.pages })); if (i.read.length) add(say(W.read, { l: i.read.join(', ') })); if (!i.fixed && !i.read.length) add(W.plain);
+        const kept = i.warnings.flatMap(w => w.pages).sort((a, b) => a - b); if (kept.length) add(say(W.kept, { l: kept.join(', ') }));
+        save.href = link; save.download = f.name.replace(/\.pdf$/i, '') + '.docx'; save.textContent = W.save; save.hidden = again.hidden = false; save.focus(); count(i.left);
+      } catch { fail('network'); } finally { running = false; clearTimeout(slow); }
+    };
+    input.addEventListener('change', () => send(input.files[0])); again.addEventListener('click', reset); pdf.addEventListener('submit', e => e.preventDefault());
+    for (const t of ['dragover', 'drop']) document.addEventListener(t, e => e.preventDefault());
+    pdf.addEventListener('dragover', () => drop.classList.add('over')); pdf.addEventListener('dragleave', () => drop.classList.remove('over'));
+    pdf.addEventListener('drop', e => { drop.classList.remove('over'); send(e.dataTransfer.files[0]); });
+    fetch('/api/left').then(r => r.json()).then(d => count(d.left)).catch(() => {});
+  }
+  if (text) {
+    const from = $('#in'), to = $('#outt'), note = $('.msg', text); let t, n = 0;
+    from.addEventListener('input', () => { clearTimeout(t); t = setTimeout(async () => {
+      const me = ++n; note.textContent = '';
+      try { const r = await fetch('/api/text', { method: 'POST', body: JSON.stringify({ text: from.value }) }), d = await r.json(); if (me === n) { if (r.ok) to.value = d.text; else note.textContent = W.err[d.code]; } }
+      catch { if (me === n) note.textContent = W.err.network; }
+    }, 200); });
+    $('.copy', text).addEventListener('click', async () => { if (!to.value) return; try { await navigator.clipboard.writeText(to.value); } catch { to.select(); document.execCommand('copy'); } note.textContent = W.copied; });
+  }
+})();

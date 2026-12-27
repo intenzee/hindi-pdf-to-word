@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ c.title }} | {{ name }}</title>
+<meta name="description" content="{{ c.desc }}">
+<link rel="canonical" href="{{ canon }}">
+{% if both %}<link rel="alternate" hreflang="en" href="{{ en }}"><link rel="alternate" hreflang="hi" href="{{ hi }}"><link rel="alternate" hreflang="x-default" href="{{ en }}">{% endif %}
+<meta property="og:type" content="website"><meta property="og:site_name" content="{{ name }}"><meta property="og:title" content="{{ c.title }}"><meta property="og:description" content="{{ c.desc }}"><meta property="og:url" content="{{ canon }}"><meta property="og:image" content="{{ site }}/static/share.png"><meta property="og:locale" content="{{ 'hi_IN' if lang == 'hi' else 'en_IN' }}">
+<meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#123c36">
+{% if verify %}<meta name="google-site-verification" content="{{ verify }}">{% endif %}
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/site.css?v={{ v }}">
+<script type="application/ld+json">{{ ld|safe }}</script>
+</head>
+<body>
+<a class="skip" href="#main">{{ ui.skip }}</a>
+<header class="bar"><a class="brand" href="{{ home }}"><span aria-hidden="true">शु</span>{{ name }}</a>
+<nav aria-label="{{ ui.more }}">{% for href, label, here in nav %}<a href="{{ href }}"{% if here %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+{% if both %}<a class="lang" lang="{{ 'en' if lang == 'hi' else 'hi' }}" hreflang="{{ 'en' if lang == 'hi' else 'hi' }}" href="{{ '/' + slug if lang == 'hi' else '/hi' + ('/' + slug if slug else '') }}">{{ ui.other }}</a>{% endif %}</header>
+<main id="main">
+<section class="top{% if not tool %} plain{% endif %}"><div class="say"><h1>{{ c.h1 }}</h1><p class="lead">{{ c.lead }}</p>
+{% if tool == 'pdf' %}<dl class="proof"><div><dt>{{ ui.before }}</dt><dd class="old" lang="zxx">vfrfjDr dykdkj ds uke</dd></div><div><dt>{{ ui.after }}</dt><dd class="new" lang="hi">अतिरिक्त कलाकार के नाम</dd></div></dl>{% endif %}</div>
+{% if tool == 'pdf' %}
+<form id="pdf" class="tool" novalidate><label class="drop" for="file"><strong>{{ ui.drop }}</strong><span class="btn">{{ ui.pick }}</span><input id="file" name="file" type="file" accept="application/pdf,.pdf"></label>
+<div class="state" hidden><p class="msg" role="status" aria-live="polite"></p><div class="work" hidden><i></i></div><ul class="notes"></ul><a class="btn save" hidden></a><button type="button" class="again" hidden>{{ ui.js.again }}</button></div>
+<p class="small" id="left">{{ ui.limits.format(mb=mb, pages=pages, free=free) }}</p><p class="small">{{ ui.privacy }}</p></form>
+{% elif tool == 'text' %}
+<form id="text" class="tool two"><label for="in">{{ ui.old }}</label><textarea id="in" rows="8" spellcheck="false" placeholder="{{ ui.paste }}"></textarea>
+<label for="outt">{{ ui.new }}</label><textarea id="outt" rows="8" lang="hi" readonly placeholder="{{ ui.out }}"></textarea><button type="button" class="btn copy">{{ ui['copy'] }}</button><p class="msg small" role="status"></p></form>{% endif %}
+</section>
+<div class="read">{% for h, t in c.body %}<section><h2>{{ h }}</h2><p>{{ t }}</p></section>{% endfor %}
+{% if c.faq %}<section class="faq"><h2>{{ ui.faq }}</h2>{% for q, a in c.faq %}<details><summary>{{ q }}</summary><p>{{ a }}</p></details>{% endfor %}</section>{% endif %}
+<section class="more"><h2>{{ ui.more }}</h2><ul>{% for href, label, here in nav if not here %}<li><a href="{{ href }}">{{ label }}</a></li>{% endfor %}</ul></section></div>
+</main>
+<footer><span>{{ name }}</span><a href="/privacy">{{ ui.foot }}</a><a href="/terms">{{ ui.terms }}</a></footer>
+{% if tool %}<script type="application/json" id="words">{{ js|safe }}</script><script src="/static/site.js?v={{ v }}" defer></script>{% endif %}
+</body></html>

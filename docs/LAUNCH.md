@@ -1,0 +1,38 @@
+# Going live
+
+## 1. Buy the name
+`shuddhpdf.com` and `shuddhpdf.in` looked unregistered on 27 December 2026. Check again before paying, and search for existing trademarks. To use another name, set `SITE_NAME`.
+
+## 2. Host it
+Any host that runs a Dockerfile works. Reading scans needs real CPU: plan for 1–2 CPUs and 2 GB memory. Google Cloud Run in Mumbai is a good fit, because it costs little while nobody is using it. Check current prices first.
+```
+gcloud run deploy shuddhpdf --source . --region asia-south1 --allow-unauthenticated \
+  --cpu 2 --memory 2Gi --max-instances 1 --concurrency 20 --timeout 300 \
+  --set-env-vars SITE_URL=https://YOUR-DOMAIN,PROXY_HOPS=1,SECRET_KEY=$(openssl rand -hex 32)
+```
+Keep one instance: the daily count lives on that instance and starts again when it restarts. Move it to a shared database before adding more.
+
+| Setting | Meaning |
+|---|---|
+| `SITE_URL` | Public address. With `https://` it turns on indexing and secure cookies |
+| `SECRET_KEY` | Random, 16+ characters. Required when live |
+| `PROXY_HOPS` | Trusted proxies in front of the app. If this is wrong, all visitors share one daily limit |
+| `FREE_PER_DAY`, `FREE_PER_NETWORK` | 3 and 30 |
+| `OCR_PAGES`, `MAX_PAGES`, `MAX_MB`, `WORKERS` | 10, 50, 15, 2 |
+| `GOOGLE_VERIFY` | Code from Google Search Console |
+
+After deploying, use up 3 PDFs on your phone's mobile data, then check that a computer on Wi-Fi still shows 3 left.
+
+## 3. Get found
+Nobody can promise first place on Google. The name should rank soonest. Then aim for searches the big sites do not answer: "kruti dev pdf to word", "hindi pdf copy paste problem", "krutidev pdf to unicode". "PDF to Word" alone is out of reach for a new site.
+
+Built in: a separate page for each need in English and Hindi, language links, sitemap, FAQ data, share image, fast pages without trackers.
+
+Do these in order:
+1. Add the site to Google Search Console and Bing Webmaster Tools, and submit `/sitemap.xml`.
+2. After two weeks, read which searches show the site, and write a page only for a real need you see there.
+3. Get honest links: a GitHub write-up of the accuracy test, and useful answers where people ask about this problem. Do not buy links.
+4. Ask 10 typists, clerks or coaching centres to try it. Whether they come back matters more than ranking.
+
+## 4. Charge for it
+Not built yet. It needs a Razorpay account in your name, with KYC. Launch free first, see how many people hit the daily limit, then set a price. You will also need a refund policy and contact details on the site.

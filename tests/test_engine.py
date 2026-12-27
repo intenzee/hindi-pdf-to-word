@@ -1,0 +1,53 @@
+import io, pathlib, zipfile, docx, pytest
+from engine.convert import CannotConvert, convert
+from engine import ocr
+from engine.legacy import font_kind, looks_damaged, to_unicode
+S = pathlib.Path(__file__).parent / "samples"
+
+@pytest.mark.parametrize("old,new", [
+    ("vfrfjDr dykdkj ds uke", "अतिरिक्त कलाकार के नाम"), ("vkWMh'ku", "ऑडीशन"), ("dk;Zdkjh", "कार्यकारी"),
+    ("izns”k", "प्रदेश"), ("d`f\"k", "कृषि"), ("ik=rk", "पात्रता"), ("f=dks.k", "त्रिकोण"), ("ea=ky;", "मंत्रालय"),
+    ("fnukad% 20-07-2026", "दिनांक: 20.07.2026"), ("vr% nq%[k", "अतः दुःख"), ("fLFkfr", "स्थिति"), ("¼1½ ;g gSA", "(1) यह है।"),
+    ("fo|ky;", "विद्यालय"), ("lafo/kku( vkSj", "संविधान; और"), ("\uf064\uf073", "के")])
+def test_letters(old, new): assert to_unicode(old) == new
+
+def test_fonts():
+    assert font_kind("ABCDEF+KrutiDev010", "") == "legacy" and font_kind("DevLys-010", "") == "legacy"
+    assert font_kind("F1", "eSa izekf.kr djrk gwa fd vkids }kjk vkosnu esa fn;s x;s gSa ds fy, dk") == "legacy"
+    assert font_kind("F2", "This is to certify that the candidate has passed in the examination") == "plain"
+    assert font_kind("Chanakya", "") == "old_other" and font_kind("Mangal", "यह हिंदी है") == "plain"
+
+def test_damaged():
+    assert looks_damaged("और प्रसतवादाी-रोशन सिवंह को नोक्टि पर अपना जवाब दााज नहीं रखल करन.का अविर कदाया गया। दाायर ककी गई")
+    assert not looks_damaged("और प्रतिवादी को नोटिस पर अपना जवाब दाखिल करने का अवसर दिया गया। आपत्ति 25.5.1974 को दायर की गई थी और आदेश दिया गया।")
+
+def _doc(name): r = convert((S / name).read_bytes()); return r, docx.Document(io.BytesIO(r.docx))
+def test_form():
+    r, d = _doc("form.pdf"); t = "\n".join(p.text for p in d.paragraphs)
+    assert r.fixed_pages == 1 and "मैं प्रमाणित करता हूं कि मैंने आपके द्वारा आवेदन पत्र में" in t and "दल नेता के हस्ताक्षर____" in t
+    assert "pgBorders" in d.element.xml and any(x.bold for p in d.paragraphs for x in p.runs)
+def test_table():
+    r, d = _doc("table.pdf"); assert len(d.tables) == 2 and "प्रतियोगी परीक्षा-2024" in "\n".join(p.text for p in d.paragraphs)
+    assert [c.text for c in d.tables[0].rows[1].cells] == ["Gen. (UR)", "GEN.", "105.73", "20-02-1999"]
+@pytest.mark.parametrize("name,code", [("scan.pdf", "scan"), ("court.pdf", "damaged"), ("isro.pdf", "old_font")])
+def test_refuses_without_reader(name, code, monkeypatch):
+    monkeypatch.setattr("engine.ocr.ready", lambda: False)
+    with pytest.raises(CannotConvert) as e: convert((S / name).read_bytes())
+    assert e.value.code == code
+def test_bad_files():
+    for data, code in ((b"hello", "not_pdf"), (b"%PDF-1.4 rubbish", "broken"), (b"", "not_pdf")):
+        with pytest.raises(CannotConvert) as e: convert(data)
+        assert e.value.code == code
+    with pytest.raises(CannotConvert) as e: convert((S / "form.pdf").read_bytes(), max_pages=0)
+    assert e.value.code == "too_long"
+
+@pytest.mark.skipif(not ocr.ready(), reason="Tesseract or its Hindi model is missing")
+@pytest.mark.parametrize("name,has", [("court.pdf", "प्रतिवादी-रोशन सिंह को नोटिस पर अपना जवाब दाखिल करने का"), ("isro.pdf", "अंतरिक्ष"), ("odd.pdf", "चुनौती")])
+def test_reads_from_picture(name, has):
+    r, d = _doc(name); t = "\n".join(p.text for p in d.paragraphs) + "".join(c.text for x in d.tables for w in x.rows for c in w.cells)
+    assert r.read_pages == [1] and has in t and "प्रसतवादाी" not in t
+
+@pytest.mark.skipif(not ocr.ready(), reason="Tesseract or its Hindi model is missing")
+def test_keeps_every_date():
+    t = "\n".join(p.text for p in _doc("court.pdf")[1].paragraphs)
+    for n in "25.5.1974 14.1.1980 8.4.1982 17.2.1984 1908 23.3.1984 30.3.1984 3.4.1984 24/1984 21.8.1984 17464/1984".split(): assert n in t, n

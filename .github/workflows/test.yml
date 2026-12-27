@@ -1,0 +1,27 @@
+name: test
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip }
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
+      - run: mkdir models && for l in hin eng; do curl -fsSL -o models/$l.traineddata https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/$l.traineddata; done
+      - run: pip install -r requirements.txt pytest httpx
+      - run: python -m pytest -q
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t site .
+      - run: docker run -d --name site --memory 2g -p 8000:8000 -e SITE_URL=https://example.com -e SECRET_KEY=only-for-this-test-run site
+      - run: for i in $(seq 30); do curl -sf localhost:8000/healthz && break; sleep 1; done
+      - name: Convert an old-font form and a scrambled court order
+        run: |
+          for f in form court; do time curl -sf -D - -o $f.docx -F file=@tests/samples/$f.pdf localhost:8000/api/convert | grep -i x-report; unzip -p $f.docx word/document.xml > $f.xml; done
+          grep -q "प्रमाणित" form.xml && grep -q "25.5.1974" court.xml && grep -q "प्रतिवादी" court.xml
+          docker stats --no-stream site
+      - if: failure()
+        run: docker logs site

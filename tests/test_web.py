@@ -1,0 +1,44 @@
+import io, json, pathlib, re, docx, pytest
+from fastapi.testclient import TestClient
+from web import app as A
+from web.content import LEGAL, PAGES
+from web.quota import Quota
+S = pathlib.Path(__file__).parent / "samples"
+@pytest.fixture
+def web(monkeypatch): monkeypatch.setattr(A, "quota", Quota(":memory:", "test")); return TestClient(A.app)
+def send(web, name, data=None): return web.post("/api/convert", files={"file": (name, data if data is not None else (S / name).read_bytes(), "application/pdf")})
+
+def test_every_page(web):
+    titles = set()
+    for lang in ("", "/hi"):
+        for s in PAGES:
+            r = web.get(f"{lang}/{s}".rstrip("/") or "/"); h = r.text; assert r.status_code == 200 and h.count("<h1>") == 1
+            t = re.search("<title>(.*?)</title>", h)[1]; assert t not in titles; titles.add(t)
+            assert 'hreflang="hi"' in h and 'rel="canonical"' in h; json.loads(re.search(r'ld\+json">(.*?)</script>', h, re.S)[1])
+    for s in LEGAL: assert web.get("/" + s).status_code == 200
+    assert web.get("/nope").status_code == 404 and web.get("/hi/privacy").status_code == 404
+    r = web.get("/hi/", follow_redirects=False); assert r.status_code == 301 and r.headers["location"] == "/hi"
+    assert web.get("//evil.com/", follow_redirects=False).headers.get("location", "/x")[1] != "/"
+    assert web.get("/sitemap.xml").text.count("<loc>") == len(PAGES) * 2 + len(LEGAL) and "Disallow: /" in web.get("/robots.txt").text
+
+def test_convert_and_limit(web):
+    for n in (2, 1, 0):
+        r = send(web, "form.pdf"); assert r.status_code == 200 and json.loads(r.headers["x-report"])["left"] == n
+    assert "प्रमाणित" in "".join(p.text for p in docx.Document(io.BytesIO(r.content)).paragraphs)
+    r = send(web, "form.pdf"); assert (r.status_code, r.json()["code"]) == (429, "limit")
+
+def test_failures_are_free(web, monkeypatch):
+    monkeypatch.setenv("TESSDATA", "/none")
+    for n, c in (("scan.pdf", "scan"), ("isro.pdf", "old_font"), ("court.pdf", "damaged")): assert send(web, n).json()["code"] == c
+    assert send(web, "x.pdf", b"hi").json()["code"] == "not_pdf" and send(web, "x.pdf", b"%PDF-1.4 junk").json()["code"] == "broken"
+    assert web.get("/api/left").json()["left"] == 3
+
+def test_network_cap(web, monkeypatch):
+    import web.quota as Q
+    monkeypatch.setattr(Q, "PER_NET", 2)
+    for ok in (200, 200, 429): web.cookies.clear(); assert send(web, "form.pdf").status_code == ok
+
+def test_text(web):
+    assert web.post("/api/text", content=json.dumps({"text": "ea=ky;\nvr%"})).json()["text"] == "मंत्रालय\nअतः"
+    assert web.post("/api/text", content="[]").status_code == 400
+def test_other_sites_blocked(web): assert web.post("/api/convert", files={"file": ("a.pdf", b"%PDF")}, headers={"sec-fetch-site": "cross-site"}).status_code == 403
