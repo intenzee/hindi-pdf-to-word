@@ -510,9 +510,10 @@ def read(image, k):
     if rowed: tabs = _tables(hs, vs, ink.shape, k)
     for t in list(tabs):  # white letters on a black banner are artwork, not a table
         x0, y0, x1, y1 = (int(v * k) for v in t.bbox)
-        if len(t.cells) < 9 and (a[y0:y1, x0:x1].max(2) < 110).mean() > .45: tabs.remove(t); photos.append((x0, y0, x1, y1)); bands = [b for b in bands if not (x0 - 9 < (b[0] + b[2]) / 2 < x1 + 9 and y0 - 9 < (b[1] + b[3]) / 2 < y1 + 9)]
+        if len(t.cells) < 9 and y1 - y0 > 40 * k and (a[y0:y1, x0:x1].max(2) < 110).mean() > .45: tabs.remove(t); photos.append((x0, y0, x1, y1)); bands = [b for b in bands if not (x0 - 9 < (b[0] + b[2]) / 2 < x1 + 9 and y0 - 9 < (b[1] + b[3]) / 2 < y1 + 9)]
     drawn = np.zeros(ink.shape, bool)
     intable = lambda b: any(t.bbox[0] * k < (b[0] + b[2]) / 2 < t.bbox[2] * k and t.bbox[1] * k < (b[1] + b[3]) / 2 < t.bbox[3] * k for t in tabs)
+    loose = [b for b in bands if not intable(b) and b[3] - b[1] < 40 * k and b[2] - b[0] > .25 * ink.shape[1]]; bands = [b for b in bands if b not in loose]  # a banner with words becomes a shaded row
     photos += [b[:4] for b in bands if not intable(b) and (b[2] - b[0]) * (b[3] - b[1]) < .5 * ink.size]; bands = [b for b in bands if intable(b)]
     marks = [(x0 - 2 * k, y0 - 2 * k, x1 + 2 * k, y1 + 2 * k) for x0, y0, x1, y1 in photos if not any(o != (x0, y0, x1, y1) and o[0] <= x0 and o[1] <= y0 and o[2] >= x1 and o[3] >= y1 for o in photos)]
     for x0, y0, x1, y1 in marks: text[max(0, y0 := int(y0)):int(y1), max(0, int(x0)):int(x1)] = 255; ink = text < 150
@@ -523,7 +524,7 @@ def read(image, k):
     tint = ink & ~drawn & ((hue := a.max(2).astype(int) - a.min(2)) > max(48, min(62, (np.median(hue[ink]) if ink.any() else 0) + 36)))
     if tint.any():  # a pen stroke is one piece, even where the ink looks black
         _, lab = cv2.connectedComponents((ink & ~drawn).astype(np.uint8)); size = np.bincount(lab.ravel()); part = np.bincount(lab.ravel(), tint.ravel()) / np.maximum(1, size); part[0] = 0; tint = (part > .3)[lab] & ~((part < .85)[lab] & (a.max(2) < 105) & (hue < 40))  # but black letters under a pen stroke stay letters
-    for x0, y0, x1, y1, _ in bands: tint[y0:y1, x0:x1] = False
+    for x0, y0, x1, y1, _ in bands + loose: tint[y0:y1, x0:x1] = False
 
     pen = np.zeros(ink.shape, bool)
     if 0 < tint.sum() < .4 * ink.sum():  # pen and stamp ink: coloured, unless it reads well as print
@@ -642,6 +643,10 @@ def read(image, k):
         x0, y0, x1, y1 = t.bbox; inside = [s for s in free if x0 < (s.x0 + s.x1) / 2 < x1 and y0 < s.y - s.size * .3 < y1]
         tb = inside and scan_blocks._table(t, inside, [], [(dict(x0=b[0] / k, top=b[1] / k, x1=b[2] / k, bottom=b[3] / k), _tone(b[4])) for b in bands])
         if tb: out.append(tb); free = [s for s in free if all(s is not q for q in inside)]
+    for b in loose:
+        x0, y0, x1, y1 = (v / k for v in b[:4]); inside = [s for s in free if x0 < (s.x0 + s.x1) / 2 < x1 and y0 < s.y - s.size * .3 < y1]
+        if not inside: shots.append(_photo(a, b[:4], k)); continue
+        out.append(layout.Table([[(scan_blocks.blocks(inside, [], (x0, y0, x1, y1), 1), 1, 1, _tone(b[4]))]], [x1 - x0], y0, y1, borders=False, x0=x0, heights=[y1 - y0])); free = [s for s in free if all(s is not q for q in inside)]
     H, W = ink.shape; edges = [0] + [v for t in sorted(out, key=lambda t: t.y) for v in (t.y, t.bottom)] + [H / k]
     if free:
         wide = [t for t in out if t.bottom - t.y > 30]; x0 = min([s.x0 for s in free] + [t.x0 for t in wide]); x1 = max([edge([s.x1 for s in free])] + [t.x0 + sum(t.widths) for t in wide])

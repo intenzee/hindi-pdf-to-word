@@ -92,10 +92,13 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
                     if not shot: shot.append(img[i].render(scale=2).to_pil().convert("RGB"))
                     b = io.BytesIO(); shot[0].crop([int(v * 2) for v in box]).save(b, "JPEG", quality=85); return b.getvalue()
                 except Exception: return None
-            if i + 1 in bad:  # cannot read it yet: keep the page as a picture so nothing goes missing
+            ready = made.get(i + 1); bs = None
+            if i + 1 not in bad:
+                try: bs, border = (ready, False) if ready else layout.page_blocks(page, kinds, render, seen.get(i + 1))
+                except Exception: warn.append(dict(code="layout", pages=[i + 1])); seen.pop(i + 1, None)  # one odd page must not lose the whole file
+            if bs is None:  # cannot read it yet: keep the page as a picture so nothing goes missing
                 W, H = float(page.width), float(page.height); k = min((W - 30) / W, (H - 40) / H); pic = render((0, 0, W, H))
                 out.append(dict(width=W, height=H, blocks=[layout.Picture(pic, 15, W * k, H * k, 15, H)] if pic else [], border=False, left=15, right=W - 15, top=15, bottom=H - 15)); continue
-            ready = made.get(i + 1); bs, border = (ready, False) if ready else layout.page_blocks(page, kinds, render, seen.get(i + 1))
             W, H = (v / shrink(i + 1) for v in img[i].get_size()) if ready else (float(page.width), float(page.height))  # scans: the size that is shown, turned and cropped
             if ready and turns.get(i + 1, 0) % 180: W, H = H, W
             xs = [(s.x0, s.x1) for b in bs if isinstance(b, layout.Para) for l in b.lines for s in l.segs]

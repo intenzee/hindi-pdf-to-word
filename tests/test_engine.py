@@ -1,6 +1,6 @@
 import io, pathlib, zipfile, docx, pytest
 from engine.convert import CannotConvert, convert
-from engine import legacy, ocr
+from engine import layout, legacy, ocr
 from engine.legacy import convert as convert_letters, font_kind, looks_damaged, to_unicode
 S = pathlib.Path(__file__).parent / "samples"
 
@@ -142,3 +142,12 @@ def test_a_poem_keeps_its_lines():
     lines = ["The river ran below the hill and sang", "a song of rain", "that every child who heard it learned at last", "and sang again", "until the river and the song were one long sound", "beside the plain"]
     from engine import metrics
     x = _made("".join(_say(297 - 5.5 * metrics.width(t, "Arial", False), 700 - 16 * i, t) for i, t in enumerate(lines))); assert all(f">{t}<" in x for t in lines)
+
+
+def test_one_odd_page_does_not_lose_the_file(monkeypatch):
+    f = next(p for p in sorted((pathlib.Path(__file__).parent / "samples").glob("*.pdf")) if "scan" not in p.name); real = layout.page_blocks
+    def fails(page, *a, **k):
+        if page.page_number == 1: raise IndexError
+        return real(page, *a, **k)
+    monkeypatch.setattr(layout, "page_blocks", fails); r = convert(f.read_bytes())
+    assert dict(code="layout", pages=[1]) in r.warnings and len(r.docx) > 5000

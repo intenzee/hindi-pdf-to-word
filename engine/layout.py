@@ -721,7 +721,7 @@ def _shape(ls, left, right, usual, ctx, depth=0):
         ends = [l.x1 for l in ls[:-1]]; flush = max(ends) - min(ends) < max(2.2, size * .25)
         p.align = "justify" if flush and (len(ls) > 2 or abs(right - a.x1) < 2.5 and ctx.justify) else "left"
         p.right = right - max(ends) if right - max(ends) > size * 1.5 and p.align == "justify" else 0
-    if p.align == "left" and p.first < -2 and len(a.segs) == 1 or p.align == "justify" and p.first < -2: _hang(a, ls[1].x0)
+    if len(ls) > 1 and p.first < -2 and (p.align == "left" and len(a.segs) == 1 or p.align == "justify"): _hang(a, ls[1].x0)
     p.tabs = [s.x0 - left for l in ls[:1] for s in l.segs[1:]]
     for f in ctx.fills:  # a coloured bar behind the words
         if f[0] - 3 <= a.x0 and f[2] + 3 >= a.x1 and f[1] < a.y - a.size * .2 < f[3] and f[4] != WHITE and f[3] - f[1] < max(60, 6 * a.size) + (z.y - a.y):
