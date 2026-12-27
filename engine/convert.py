@@ -30,11 +30,11 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
         if n > max_pages: raise CannotConvert("too_long", pages=n, limit=max_pages)
         try: kinds = layout.fonts_of(pdf.pages)
         except Exception as e: raise CannotConvert("broken") from e
-        img = pdfium.PdfDocument(data); out, warn, fixed, scans, old, hurt, odd = [], [], 0, [], [], [], []
+        img = pdfium.PdfDocument(data); out, warn, fixed, scans, old, hurt, odd, art = [], [], 0, [], [], [], [], set()
         for i, page in enumerate(pdf.pages):
             used = [c for c in page.chars if c["text"].strip()]
             text = "".join(c["text"] for c in page.chars)
-            big = scan.covered(page) > .6
+            big = scan.covered(page) > .6; art |= {i + 1} if big else set()
             if len(used) < 15 and page.images or big and len(used) < 40: scans.append(i + 1)
             elif big and scan.hidden_text(data, i): scans.append(i + 1)
             elif sum(kinds[c["fontname"]] == "old_other" for c in used) > .2 * max(1, len(used)): old.append(i + 1)
@@ -48,6 +48,7 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             except ocr.TooSlow: words, sure = [], 0
             a, b = (set(re.findall("[\u0900-\u0963]{2,}", t)) for t in (" ".join(c["text"] for c in words), text))
             if sure > 70 and len(a) > 30 and len(a & b) / len(a) < .7: hurt += [p for p, _ in odd]
+        scans += [p for p in old + hurt if p in art]; old, hurt = ([p for p in g if p not in art] for g in (old, hurt))  # wrong text over artwork: rebuilt from the picture
         picture = set(scans); shrink = lambda p: max(img[p - 1].get_size()) / 842 if p in picture and max(img[p - 1].get_size()) > 1200 else 1
         bad = sorted(scans + old + hurt); seen, turns, slow = {}, {}, []; whole = []  # whole: artwork shown as it is, its words not typed
         if bad and ocr.ready():

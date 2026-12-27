@@ -120,3 +120,20 @@ def test_list_numbers_change_only_on_proof():
     assert run("1. a", "2. b", "3. c", "1. d", "2. e") == ["1. a", "2. b", "3. c", "1. d", "2. e"]
     assert run("(i) a", "(11) b", "(iii) c", "(iv) d") == ["(i) a", "(ii) b", "(iii) c", "(iv) d"]
     assert run("(10) a", "(11) b", "(12) c") == ["(10) a", "(11) b", "(12) c"]
+
+
+@needs_reader
+def test_bold_run_ins_and_second_reading(order):
+    runs = [r for p in [p for p in order[1].paragraphs if p.text.strip()][1:] for r in p.runs if r.text.strip()]; bold = " ".join(r.text.strip() for r in runs if r.bold)
+    assert "नियम-4 उपनियम-1" in bold and "नियम-4 उपनियम-2" in bold and len(bold.split()) <= 6
+    text = " ".join(p.text for p in order[1].paragraphs); assert text.count("टी0 सी0") == 2 and "मुल्यांकन" not in text and not re.search("[A-Za-z]{2}", text)
+    sure = " ".join(r.text.strip() for r in runs if not r.font.highlight_color); assert "उ0प्र0" in sure and "495/" in sure and "/94-" in sure
+    assert all(r.font.highlight_color for r in runs if re.search(r"\d[क-ह]-", r.text))  # 7र- is a misreading of 7-: marked, not guessed
+
+
+def test_two_readings_are_compared():
+    row = lambda *v: [(t, 50 + 40 * n, 100, 34, 12, c, "a") for n, (t, c) in enumerate(v)]; page = np.full((400, 1200), 255, np.uint8)
+    one = row(("दिनांक", 95), ("Ho", 72), ("2015", 90), ("495/", 53), ("के", 95), ("AT", 80), ("302", 95), ("में", 95), ("निम्न", 95)); two = row(("दिनांक", 95), ("सी0", 90), ("205", 0), ("495/", 40), ("के", 95), ("", 0), ("802", 90), ("में", 95), ("निम्न", 95))
+    got = [(w[0], w[5]) for w in scan._second(one, page, 2, [w for w in two if w[0]])]
+    assert [t for t, _ in got] == ["दिनांक", "सी0", "2015", "495/", "के", "AT", "302", "में", "निम्न"]  # figures are never replaced
+    sure = dict(got); assert sure["2015"] == 90 and sure["495/"] >= 60 and sure["AT"] < 35 and sure["302"] < 60

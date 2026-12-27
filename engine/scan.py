@@ -254,35 +254,50 @@ def _sane(ws, tall, sure=25):
     return [w for w in ws if serial(w) or w[6] in solid and (w[5] >= sure or sure < 60 and len(w[0]) > 3 and re.search(r"\w{2}", w[0])) and not (w[4] > 1.9 * tall and w[5] < 75) and (re.search(r"\w|[\u0900-\u097f]", w[0]) or w[5] >= 60)]
 
 
-def _second(ws, text, k):
-    """English is read first to keep digits, so short Hindi can come out as "Ho" or "FOE": read those lines again in Hindi only.
-    Words with digits are never replaced."""
-    latin = lambda t: bool(re.search("[A-Za-z]", t)); caps = lambda w: re.fullmatch(r"\W*[A-Z]{3,}\W*", w[0]) and w[5] > 80
-    odd = lambda w: not re.search(r"http|www|@|\.(in|com|org)|[A-Za-z]{9}", w[0]) and not re.search(r"[0-9\u0966-\u096f]", w[0]) and not caps(w) and (latin(w[0]) and (w[5] < 93 or len(w[0]) < 5) or not latin(w[0]) and w[5] < (55 if _known(w[0]) else 80))
-    score = lambda t, sure: sure + 25 * _known(t) - 25 * latin(t)
-    rows = {}
+def _second(ws, text, k, new=None):
+    """English is read first to keep digits, so short Hindi can come out as "Ho" or "FOE". A Hindi-only reading of the whole page is laid beside it:
+    where both agree a word is safe, where they differ the better one is taken or the word is marked. Figures are compared, never replaced."""
+    if new is None: new = ocr.words(text, k, 3, "hin")
+    latin = lambda t: bool(re.search("[A-Za-z]", t)); deva = lambda t: bool(re.search("[\u0904-\u0939]", t)); web = lambda t: bool(re.search(r"http|www|@|\.(in|com|org)", t))
+    score = lambda t, sure: sure + 25 * _known(t) - 25 * latin(t); rows = {}; at = {}; out = []; n_eng = 0
     for w in ws: rows.setdefault(w[6], []).append(w)
-    deva = sum(bool(re.search("[०-९]", w[0])) for w in ws) >= 3; figure = lambda w: deva and re.fullmatch(r"\W*\w{1,4}\W*", w[0]) and re.search("[0-9]", w[0])  # on pages with १२३ the first reader takes १ for 9
-    hindi = lambda r: deva and any(map(figure, r)) or sum(bool(re.search("[\u0900-\u097f]", w[0])) for w in r) > .5 * len(r) and len(r) > 1; ask = [r for r in rows.values() if hindi(r) and any(odd(w) or figure(w) or re.fullmatch(r"\(?[23]0?[0-9]?[90]0\)?", w[0]) for w in r)]
-    if not ask: return ws
-    m = np.full(text.shape, 255, np.uint8)
-    for r in ask: b = slice(max(0, int((min(w[2] for w in r) - 2) * k)), int((max(w[2] + w[4] for w in r) + 2) * k)), slice(max(0, int((min(w[1] for w in r) - 3) * k)), int((max(w[1] + w[3] for w in r) + 3) * k)); m[b] = text[b]
-    new = ocr.words(m, k, 6, "hin"); out = []; n_eng = 0; names = {id(w) for r in ask for w in r}
+    for n in new: at.setdefault(int(n[2] // 20), []).append(n)
+    hindi = {i for i, r in rows.items() if len(r) > 1 and sum(deva(w[0]) for w in r) > .5 * sum(deva(w[0]) or latin(w[0]) for w in r)}; old = sum(bool(re.search("[०-९]", w[0])) for w in ws) >= 3  # the page counts १२३
+    def twin(w, loose=4):
+        near = [n for b in range(int(w[2] // 20) - 1, int(w[2] // 20) + 2) for n in at.get(b, ()) if abs(n[1] - w[1]) < loose and abs(n[1] + n[3] - w[1] - w[3]) < 2.3 * loose and min(n[2] + n[4], w[2] + w[4]) - max(n[2], w[2]) > .5 * w[4]]
+        return min(near, key=lambda n: abs(n[1] - w[1]) + abs(n[1] + n[3] - w[1] - w[3]), default=None)
     for w in ws:
-        if id(w) in names and odd(w):
-            hit = [n for n in new if abs(n[1] - w[1]) < 3 and -3 < n[1] + n[3] - w[1] - w[3] < 9 and min(n[2] + n[4], w[2] + w[4]) - max(n[2], w[2]) > .5 * w[4]]
-            if hit and re.search("[\u0900-\u097f]", hit[0][0]) and not re.search(r"[1-9]|(?<![\u0900-\u097f])0", hit[0][0]) and hit[0][5] > 40 and len(re.findall("[\u0900-\u0963]", hit[0][0])) > .5 * len(hit[0][0]) and score(hit[0][0], hit[0][5]) > score(w[0], w[5]) + 4: w = (hit[0][0], *w[1:5], hit[0][5], w[6])
-        if id(w) in names and re.fullmatch(r"\(?[23]0?[0-9]?[90]0\)?", w[0]):  # 3090 is how the reader sees उ0प्र0
-            hit = [n for n in new if abs(n[1] - w[1]) < 4 and STATE.match(n[0])]
-            if hit: w = ("उ0प्र0" if "उ" in hit[0][0] else "म0प्र0", *w[1:5], 80, w[6])
-        if id(w) in names and figure(w):
-            hit = [n for n in new if abs(n[1] - w[1]) < 4 and abs(n[1] + n[3] - w[1] - w[3]) < 4 and min(n[2] + n[4], w[2] + w[4]) - max(n[2], w[2]) > .5 * w[4] and re.fullmatch(r"\W*[०-९]{1,4}\W*", n[0])]
-            if hit and hit[0][5] > 40: w = (hit[0][0], *w[1:5], max(hit[0][5], 61), w[6])
-        if w[5] < 55 and len(w[0]) > 9 and n_eng < 3:  # web and mail addresses come out right only in English
-            n_eng += 1; q = text[max(0, int((w[2] - 2) * k)):int((w[2] + w[4] + 2) * k), max(0, int((w[1] - 3) * k)):int((w[1] + w[3] + 3) * k)]; v = ocr.words(cv2.copyMakeBorder(q, 30, 30, 30, 30, cv2.BORDER_CONSTANT, value=255), k, 7, "eng"); t = "".join(u[0] for u in v)
-            if re.search(r"http|www|@|\.(in|com|org)", t): w = (t, *w[1:5], max(56, st.mean(u[5] for u in v)), w[6])
-        out.append(w)
+        t, c = w[0], w[5]; hit = twin(w) if w[6] in hindi or deva(t) else None; digits = re.sub("[^0-9]", "", t)
+        if hit:
+            u, v = hit[0], hit[5]; also = re.sub("[^0-9]", "", u)
+            if old and re.fullmatch(r"\W*\w{1,4}\W*", t) and digits and re.fullmatch(r"\W*[०-९]{1,4}\W*", u) and v > 40: t, c = u, max(v, 61)  # on such pages the first reader takes १ for 9
+            elif re.fullmatch(r"\(?[23]0?[0-9]?[90]0\)?", t) and STATE.match(u): t, c = "उ0प्र0" if "उ" in u else "म0प्र0", 80  # 3090 is how it sees उ0प्र0
+            elif digits.strip("0"):
+                if digits == also and (len(digits) > 1 or t == u) and v > 15: c = max(c, 61)
+                elif digits.replace("1", "") != also.replace("1", "") and v > 60: c = min(c, 50)  # the Hindi reader drops the figure 1, so that alone is no difference
+            elif t == u: c = max(c, 61) if v > 25 else c
+            elif not web(t) and not re.search("[A-Za-z]{9}", t) and not (re.fullmatch(r"\W*[A-Z]{3,}\W*", t) and c > 80) and deva(u) and not also.strip("0") and not re.search(r"(?<![\u0900-\u097f])0|[A-Za-z]", u) and len(re.findall("[\u0900-\u0963]", u)) > .4 * len(u):
+                gain = score(u, v) - score(t, c)
+                if gain > 4 and v > 40: t, c = u, v if _known(u) or v > 80 else min(v, 33)
+                elif abs(gain) < 25 and re.sub(r"\W", "", t) != re.sub(r"\W", "", u) and not (_known(t) and not _known(u)): c = min(c, 33)
+        if c < 55 and len(t) > 9 and n_eng < 3 and w[6] in hindi and not digits:  # web and mail addresses come out right only in English
+            n_eng += 1; q = text[max(0, int((w[2] - 2) * k)):int((w[2] + w[4] + 2) * k), max(0, int((w[1] - 3) * k)):int((w[1] + w[3] + 3) * k)]; r = ocr.words(cv2.copyMakeBorder(q, 30, 30, 30, 30, cv2.BORDER_CONSTANT, value=255), k, 7, "eng"); x = "".join(p[0] for p in r)
+            if web(x): t, c = x, max(56, st.mean(p[5] for p in r))
+        out.append((t, *w[1:5], c, w[6]))
+    flat = lambda t: re.sub(r"[^\u0900-\u0963]", "", t).translate(str.maketrans("ूीँ", "ुिं")); seen = {}  # one spelling per page: मुल्यांकन beside three मूल्यांकन is a slip
+    for w in out:
+        if deva(w[0]) and not digits_in(w[0]): b = re.sub(r"[^\u0900-\u0963]", "", w[0]); c = seen.setdefault(flat(b), {}); c[b] = c.get(b, 0) + 1
+    for n, w in enumerate(out):
+        t = w[0]; b = re.sub(r"[^\u0900-\u0963]", "", t); kin = seen.get(flat(b), {}) if len(b) > 4 and not digits_in(t) else {}; best = max(kin, key=kin.get, default=b)
+        if best != b and b in t and kin[best] >= 2 and kin.get(b, 9) == 1 and not _known(b): t = t.replace(b, best)
+        c = w[5]; beside = [q for q in out[max(0, n - 1):n] + out[n + 1:n + 2] if q[6] == w[6]]
+        if w[6] in hindi and latin(t) and not web(t) and not any(latin(q[0]) for q in beside) and (c < 88 or len(re.findall("[A-Za-z]", t)) < 3): c = min(c, 33)  # a lone Latin scrap in a Hindi line
+        if re.search(r"[0-9][\u0904-\u0939][-/.]", t): c = min(c, 45)  # a letter stuck to a figure
+        out[n] = (t, *w[1:5], c, w[6])
     return out
+
+
+def digits_in(t): return bool(re.search("[0-9०-९]", t))
 
 
 def _rupee(ws, ink, k):
@@ -309,6 +324,9 @@ def _serials(segs):
         s, m = first[i]; n = num[i - 1] + 1; same = all(first[q][1][1] == m[1] for q in (i - 1, i + 1))
         if not same or num[i + 1] != n + 1 or n == num[i] and (not old or m[2][0] >= "०"): continue
         s.spans[0].text = m[1] + (str(n).translate(str.maketrans("0123456789", "०१२३४५६७८९")) if old else str(n)) + m[3] + s.spans[0].text[m.end():]; num[i] = n
+    lead = [(s, int(m[1])) for s in segs if (m := re.match(r"^\(?(\d{1,3})[.,)-](?!\d)", s.spans[0].text)) and len(s.spans[0].text) < 7]
+    for i, (s, n) in enumerate(lead):  # neighbours in step prove each other
+        if any(0 <= j < len(lead) and lead[j][1] - n == j - i for j in (i - 1, i + 1)): s.spans[0].unsure = False
     form = lambda m: m[1] + m[2].replace("1", "i").replace("l", "i") + m[3]; roman = [(s, m) for s in segs if (m := re.match(r"^(\()([ivxIVX1l]{1,6})(\))", s.spans[0].text))]
     if sum(bool(re.search("[ivxIVX]", m[2])) for _, m in roman) < 3: return  # (i), (ii), (iii): the reader takes a small i for 1
     word = lambda n: "x" * (n // 10) + ("", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix")[n % 10]; order = {word(n): n for n in range(1, 40)}; at = [order.get(form(m)[1:-1].lower()) for _, m in roman]
@@ -322,6 +340,7 @@ def _tidy(ws):
     """Full stops and list marks as a typist would write them"""
     out = []
     for w in ws:
+        if re.search("[0-9]", w[0]) and re.search("[०-९]", w[0]): w = (w[0].translate(str.maketrans("०१२३४५६७८९", "0123456789")), *w[1:5], min(w[5], 40), w[6])  # half १ half 1: one of the two is misread
         t = w[0]; before = out[-1] if out and out[-1][6] == w[6] else None; hindi = before and re.search("[\u0900-\u097f][0)\"']*$", before[0])
         if t in ("|", "।", "I", "l") and (t != "I" and t != "l" or hindi and w[5] < 80):
             if hindi and not before[0].endswith("।"): out[-1] = (before[0] + "।", before[1], before[2], w[1] + w[3] - before[1], *before[4:])
@@ -351,10 +370,12 @@ def _pieces(page, k):
     return out
 
 
+def _dense(page, k): return cv2.connectedComponents((cv2.resize(page, None, fx=1.5 / k, fy=1.5 / k, interpolation=cv2.INTER_AREA) < 170).astype(np.uint8))[0] > 2600
+
+
 def _page(page, k):
     """All words of a page. A dense page is read in pieces, two at a time, so that no single run takes too long"""
-    small = cv2.resize(page, None, fx=1.5 / k, fy=1.5 / k, interpolation=cv2.INTER_AREA); dense = cv2.connectedComponents((small < 170).astype(np.uint8))[0] > 2600
-    boxes = _pieces(page, k) if dense else []
+    boxes = _pieces(page, k) if _dense(page, k) else []
     if len(boxes) < 2: return ocr.words(page, k)
     def one(n):
         x0, y0, x1, y1 = boxes[n]; z = page[int(y0 * k):int(y1 * k), int(x0 * k):int(x1 * k)]
@@ -364,7 +385,10 @@ def _page(page, k):
 
 def words(grey, k):
     """Reader for pages whose hidden text is wrong but whose layout is known"""
-    ws = _page(grey, k); ws = _tidy(_second(ws, grey, k) if len(ws) < 1000 else ws); rows = {}  # a newspaper page has no time for a second look
+    if _dense(grey, k): ws = _tidy(_page(grey, k))
+    else:
+        with ThreadPoolExecutor(2) as pool: hin = pool.submit(ocr.words, grey, k, 3, "hin"); ws = _tidy(_second(_page(grey, k), grey, k, hin.result()))
+    rows = {}  # a newspaper page has no time for a second look
     for w in ws: rows.setdefault(w[6], []).append(w)
     return [w for r in rows.values() for w in sorted(r, key=lambda w: w[1])]
 
@@ -511,7 +535,7 @@ def read(image, k):
     for x, y, w, h in [q for b in hs + vs + frame for q in bits.get(b, [b])]: drawn[max(0, y - 2):y + h + 2, max(0, x - 2):x + w + 2] = True
     text[drawn] = 255; shots = [_photo(a, m, k) for m in marks]; marks = []
     for x, y, w, h in frame: shots.append(_photo(a, (x - 3 * k, y - 3 * k, x + w + 3 * k, y + h + 3 * k), k, drawn))  # a frame round the page, side by side
-    tint = ink & ~drawn & ((hue := a.max(2).astype(int) - a.min(2)) > max(36, min(60, (np.median(hue[ink]) if ink.any() else 0) + 30)))
+    tint = ink & ~drawn & ((hue := a.max(2).astype(int) - a.min(2)) > max(48, min(62, (np.median(hue[ink]) if ink.any() else 0) + 36)))
     if tint.any():  # a pen stroke is one piece, even where the ink looks black
         _, lab = cv2.connectedComponents((ink & ~drawn).astype(np.uint8)); size = np.bincount(lab.ravel()); part = np.bincount(lab.ravel(), tint.ravel()) / np.maximum(1, size); part[0] = 0; tint = (part > .3)[lab] & ~((part < .85)[lab] & (a.max(2) < 105) & (hue < 40))  # but black letters under a pen stroke stay letters
     for x0, y0, x1, y1, _ in bands: tint[y0:y1, x0:x1] = False
@@ -527,16 +551,18 @@ def read(image, k):
     leaders = _dots(text, k); ink &= text < 150 if leaders else True
     page, big, spots, dashes = _stack(tabs, text, k)
     with ThreadPoolExecutor(2) as pool:
-        cut = spots[len(spots) // 2][0] - int(5 * k) if spots else 0; parts = [pool.submit(ocr.words, z, k, 6) for z in ((big[:cut], big[cut:]) if spots else ())]; ws = _page(page, k)
+        cut = spots[len(spots) // 2][0] - int(5 * k) if spots else 0; parts = [pool.submit(ocr.words, z, k, 6) for z in ((big[:cut], big[cut:]) if spots else ())]; hin = None if _dense(page, k) else pool.submit(ocr.words, page, k, 3, "hin"); ws = _page(page, k)
         cw = _cells(tabs, parts[0].result() + [(*w[:2], w[2] + cut / k, *w[3:6], ("low", *w[6])) for w in parts[1].result()], big, spots, k) + dashes if spots else []
     if not ws and not cw: return [], [], 0
     ws = ws + cw
     tall = st.median(w[4] for w in ws if len(w[0]) > 1 or len(ws) < 9) if any(len(w[0]) > 1 for w in ws) else 12
     ws = _sane(ws, tall)
-    ws = _second([w for w in ws if w[6][0] not in ("cell", "dash")], page, k) + cw; left = ink & ~drawn & ~_grow(tint, 5)
+    ws = [w for w in ws if w[6][0] not in ("cell", "dash")]; ws = (_second(ws, page, k, hin.result()) if hin else ws) + cw; left = ink & ~drawn & ~_grow(tint, 5)
     _strike(left, ws, k); lost = sum(n for *_, n in _comps(left) if n > 1.5 * k * k)
     if lost > .04 * ink.sum():  # the first look skipped some print: read just what is left
         more = _sane(ocr.words(np.where(_grow(left, 3), text, 255).astype(np.uint8), k, 11), tall, 60); ws += [(*w[:6], ("more", *w[6])) for w in more]; _strike(left, more, k)
+    def touched(w): box = slice(max(0, int(w[2] * k)), int((w[2] + w[4]) * k)), slice(max(0, int((w[1] - 8) * k)), int((w[1] + w[3] + 8) * k)); return pen[box].sum() > .1 * max(1, ink[box].sum())
+    if pen.any(): ws = [(*w[:5], min(w[5], 45), w[6]) if re.search(r"\d", w[0]) and touched(w) else w for w in ws]  # a pen stroke over or beside a figure may have taken part of it
     for r in list(_scrawl(ws, tall)):
         ws = [w for w in ws if w not in r]
         for w in r: box = slice(max(0, int(w[2] * k)), int((w[2] + w[4]) * k)), slice(max(0, int(w[1] * k)), int((w[1] + w[3]) * k)); left[box] |= ink[box] & ~drawn[box]
@@ -574,7 +600,8 @@ def read(image, k):
     # words -> lines, with thickness for bold and drawn lines for underline
     thick = {}; noise = 0
     for w in ws:
-        z = ink[int(w[2] * k):int((w[2] + w[4]) * k), int(w[1] * k):int((w[1] + w[3]) * k)]; d = cv2.distanceTransform(z.astype(np.uint8), cv2.DIST_L2, 3) if z.size else np.zeros(1); thick[id(w)] = float(np.percentile(d[d > 0], 80)) / w[4] ** .5 if (d > 0).any() else 0
+        z = (255 - text[max(0, int(w[2] * k) - 2):int((w[2] + w[4]) * k) + 2, max(0, int(w[1] * k)):int((w[1] + w[3]) * k)]).astype(np.float32) / 255; line = sum(cv2.arcLength(c, True) for c in cv2.findContours((z > .4).astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)[0]) if z.size else 0
+        thick[id(w)] = 2 * float(z.sum()) / line / w[4] ** .5 if line else 0  # ink over outline is the stroke width, finer than a pixel
     for kind in (True, False):  # figures and letters have different stroke widths, so each is judged against its own kind
         of = [w for w in ws if bool(re.search("[\u0900-\u097f]", w[0])) == kind and len(w[0]) > 1]; v = [thick[id(w)] for w in of]
         if len(v) > 30 and (near := [abs(thick[id(p)] - thick[id(q)]) for p, q in zip(of, of[1:]) if p[6] == q[6]]): noise = max(noise, st.median(near) / max(.01, st.median(v)))  # worn print: strokes differ from word to word
@@ -582,7 +609,8 @@ def read(image, k):
         for w in ws:
             if mid and bool(re.search("[\u0900-\u097f]", w[0])) == kind: thick[id(w)] /= mid
             elif len(v) <= 5 and bool(re.search("[\u0900-\u097f]", w[0])) == kind: thick[id(w)] = 1
-    usual = 1 + 3 * max(0, noise - .07); rows = {}
+    usual = 1 + 3 * max(0, noise - .07);
+    rows = {}
     cells = [c for t in tabs for c in t.cells]
     for w in ws:  # a line of words is cut at the walls of table cells
         x, y = w[1] + w[3] / 2, w[2] + w[4] / 2; home = next((i for i, c in enumerate(cells) if c[0] <= x <= c[2] and c[1] <= y <= c[3]), -1); rows.setdefault((home, w[6]), []).append(w)
@@ -605,7 +633,7 @@ def read(image, k):
         if home >= 0: v = inn[next(n for n, t in enumerate(tabs) if cells[home] in t.cells)]; size = min(body, max(6, round(2 * body * st.median(v) / usual_high) / 2)) if v else body; size = max(6, .75 * size, min(size, int(2 * (cells[home][2] - cells[home][0] - 9) / 1.06 / max(_wide(" ".join(w[0] for w in q)) for q in parts)) / 2)); size = max(4.5, min(size, int(2 * (cells[home][2] - cells[home][0] - 8.5) / 1.15 / max(_wide(w[0]) for w in r)) / 2))  # a cell's line must fit the cell
         if home < 0 and n > 5: size = max(6, min(size, max(body if h < 1.25 * tall else 6, int(2 * (hi + 4 - r[0][1]) / _wide(" ".join(w[0] for w in r)) / 1.03) / 2)))
         for q in parts:
-            fat = st.median(thick[id(w)] for w in q) > 1.22 * usual; heavy = [thick[id(w)] > 1.25 * max(usual, st.median(thick[id(v)] for v in q) if len(q) < 4 else sorted(thick[id(v)] for v in q)[len(q) // 3]) and len(w[0]) > 1 for w in q]; spans = []
+            fat = st.median(thick[id(w)] for w in q) > 1.2 * usual; heavy = [thick[id(w)] > 1.22 * max(usual, st.median(thick[id(v)] for v in q) if len(q) < 4 else sorted(thick[id(v)] for v in q)[len(q) // 3]) and len(w[0]) > 1 for w in q]; spans = []
             line = [any(x / k < w[1] + w[3] / 2 < (x + l) / k and -2 < yy / k - y < .5 * size for x, yy, l, _ in flat) for w in q]; allund = sum(line) >= .5 * len(q)
             for n, w in enumerate(q):
                 bold = fat or heavy[n] and (n and heavy[n - 1] or n + 1 < len(q) and heavy[n + 1])  # one thick word alone is noise
