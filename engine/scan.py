@@ -31,10 +31,11 @@ def turned(image):
     """Quarter turns (anticlockwise, in degrees) that put a sideways or upside-down page upright"""
     g = np.asarray(image.convert("L")); f = 1600 / max(g.shape); g = cv2.resize(g, None, fx=f, fy=f, interpolation=cv2.INTER_AREA); g = np.minimum(255, g / np.maximum(60, cv2.blur(cv2.dilate(g, np.ones((25, 25), np.uint8)), (25, 25))) * 255).astype(np.uint8)
     u = (g < 150).astype(np.uint8); rule = cv2.morphologyEx(u, cv2.MORPH_OPEN, np.ones((1, 60), np.uint8)) | cv2.morphologyEx(u, cv2.MORPH_OPEN, np.ones((60, 1), np.uint8)); ink = (u & ~_grow(rule, 3)).astype(np.float32); ink = ink[40:-40, 40:-40]; rows, cols = (float((np.diff(ink.sum(i)) ** 2).mean()) / ink.shape[i] for i in (1, 0))
-    box = g[g.shape[0] // 5:g.shape[0] * 11 // 20, g.shape[1] // 5:g.shape[1] * 11 // 20] if cols > rows else g[g.shape[0] // 8:g.shape[0] // 2]
-    def reads(t): r = ocr.words(np.ascontiguousarray(np.rot90(box, t // 90)), 1600 / 842, 6); return sum(w[5] * len(w[0]) for w in r if w[5] > 60 and len(w[0]) > 2 and not re.search(r"\d", w[0]))
-    if cols > rows: got = {t: reads(t) for t in (0, 90, 270)}; best = max(got, key=got.get); return best if got[best] > 1.6 * got[0] else 0  # turn only on clear proof
-    return 0 if _upright(g) or reads(180) < 1.6 * reads(0) else 180
+    H, W = g.shape; box = g[H // 5:H // 2] if H > W else g[:, W // 5:W // 2]; box = g[H // 4:H * 3 // 4, W // 8:W * 7 // 8] if cols > rows else box
+    def reads(t):  # letters in real words; figures and noise prove nothing
+        r = ocr.words(np.ascontiguousarray(np.rot90(box, t // 90)), 1600 / 842, 6); return sum(len(w[0]) for w in r if len(w[0]) > 2 and (_known(w[0]) and w[5] > 50 or re.fullmatch("[A-Za-z]{4,}[,.]?", w[0]) and w[5] > 85))
+    if cols > rows: got = {t: reads(t) for t in (0, 90, 270)}; best = max(got, key=got.get); return best if got[best] > 40 + 2 * got[0] else 0  # turn only on clear proof
+    return 0 if _upright(g) or reads(180) < 40 + 2 * reads(0) else 180
 
 
 def _upright(g):
@@ -281,37 +282,47 @@ def _tidy(ws):
     return out
 
 
-def _cells(tabs, text, ws, k):
-    """Small table cells confuse a page reader: stack them in one tall strip and read each on its own.
-    A cell's first reading stays unless the second is at least as sure and keeps its digits."""
-    todo = [c for t in tabs if len(t.cells) > 5 for c in t.cells if c[2] - c[0] < .45 * text.shape[1] / k and c[3] - c[1] < 90]; strip, spots, y = [], [], int(6 * k)
+def _stack(tabs, text, k):
+    """Small table cells confuse a page reader: cut them out and stack them in one tall strip -> (page without them, strip, places, dashes)"""
+    todo = [c for t in tabs if len(t.cells) > 5 for c in t.cells if c[2] - c[0] < .45 * text.shape[1] / k and c[3] - c[1] < 90]; strip, spots, dashes, y, page = [], [], [], int(6 * k), text.copy()
     for c in todo:
-        z = text[int((c[1] + 1.6) * k):int((c[3] - 1.6) * k), int((c[0] + 1.6) * k):int((c[2] - 1.6) * k)]; dark = z < 150
+        at = slice(int((c[1] + 1.6) * k), int((c[3] - 1.6) * k)), slice(int((c[0] + 1.6) * k), int((c[2] - 1.6) * k)); z = text[at]; dark = z < 150
         if dark.sum() < k * k: continue
-        r, q = np.flatnonzero(dark.any(1)), np.flatnonzero(dark.any(0)); y0, y1, x0, x1 = r[0], r[-1] + 1, q[0], q[-1] + 1; at = (c[0] + 1.6 + x0 / k, c[1] + 1.6 + y0 / k)
-        if y1 - y0 < 3 * k and x1 - x0 > 1.8 * (y1 - y0) and x1 - x0 < 16 * k: ws = [w for w in ws if not _in(w, c)] + [("–", *at, (x1 - x0) / k, 6, 99, ("dash", *c))]; continue  # a dash means nil
-        strip.append(z[y0:y1, x0:x1]); spots.append((y, y + y1 - y0, c, at)); y += y1 - y0 + int(11 * k)
-    if len(strip) < 4: return ws
+        r, q = np.flatnonzero(dark.any(1)), np.flatnonzero(dark.any(0)); y0, y1, x0, x1 = r[0], r[-1] + 1, q[0], q[-1] + 1; spot = (c[0] + 1.6 + x0 / k, c[1] + 1.6 + y0 / k)
+        if y1 - y0 < 3 * k and x1 - x0 > 1.8 * (y1 - y0) and x1 - x0 < 16 * k: dashes.append(("–", *spot, (x1 - x0) / k, 6, 99, ("dash", *c)))  # a dash means nil
+        else: strip.append(z[y0:y1, x0:x1].copy()); spots.append((y, y + y1 - y0, c, spot)); y += y1 - y0 + int(11 * k)
+        page[at] = 255
+    if len(strip) < 4: return text, None, [], []
     big = np.full((y, max(z.shape[1] for z in strip) + int(24 * k)), 255, np.uint8)
     for z, (a, b, *_) in zip(strip, spots): big[a:b, int(12 * k):int(12 * k) + z.shape[1]] = z
-    with ThreadPoolExecutor(2) as pool: both = list(pool.map(lambda q: ocr.words(big, k, 6, q), ("eng+hin", "hin")))
-    digits = lambda v: "".join(re.findall(r"\d", " ".join(w[0] for w in sorted(v, key=lambda w: (round(w[2] / 6), w[1])))))
-    sure = lambda v: sum((w[5] + 12 * _known(w[0]) - 15 * bool(re.search("[A-Za-z]", w[0]))) * len(w[0]) for w in v) / max(1, sum(len(w[0]) for w in v))
-    roman = lambda t: bool(re.search("[A-Za-z]{2}", t))
-    for a, b, c, at in spots:
-        col = [roman(w[0]) for w in ws if c[0] < w[1] + w[3] / 2 < c[2] and any(t.bbox[1] < w[2] < t.bbox[3] and c in t.cells for t in tabs) and re.search(r"[^\W\d_]", w[0])]; english = len(col) > 3 and sum(col) > .6 * len(col)
-        old = [w for w in ws if _in(w, c)]
-        views = [v for v in [old] + [[] if english and got is both[1] else [(w[0], w[1] - 12 + at[0], w[2] - a / k + at[1], *w[3:6], ("cell", *c, w[6])) for w in got if a / k - 3 < w[2] + w[4] / 2 < b / k + 3 and w[5] > 20] for got in both] if v]
-        if not views: continue
-        best = max(views, key=sure); nums = [digits(v) for v in views]
-        if nums.count(digits(best)) < 2 and max(nums, key=nums.count) and nums.count(max(nums, key=nums.count)) > 1: best = max((v for v in views if digits(v) == max(nums, key=nums.count)), key=sure)  # two readings outvote one on a number
-        if nums.count(digits(best)) < 2 and len(digits(best)) < max(map(len, nums)): best = max((v for v in views if len(digits(v)) == max(map(len, nums))), key=sure)  # never lose a figure
-        if nums.count(digits(best)) < 2 and digits(best) and len(views) > 1: best = [(*w[:5], min(w[5], 30), w[6]) if re.search(r"\d", w[0]) else w for w in best]  # readers disagree: show it as doubtful
-        if english and any(re.search("[\u0900-\u097f]", w[0]) for w in best):
-            v = ocr.words(cv2.copyMakeBorder(big[max(0, a - 8):b + 8], 20, 20, 0, 0, cv2.BORDER_CONSTANT, value=255), k, 7, "eng")
-            if v and st.mean(w[5] for w in v) > 50: best = [(w[0], w[1] - 12 + at[0], at[1], w[3], (b - a) / k, w[5], ("eng", *c)) for w in v]
-        ws = [w for w in ws if not _in(w, c)] + best
-    return ws
+    return page, big, spots, dashes
+
+
+def _cells(tabs, got, big, spots, k):
+    """Words of the stacked cells. Doubtful cells are read again by a second reader; figures on which the two differ are marked doubtful"""
+    digits = lambda v: "".join(re.findall(r"\d", " ".join(w[0] for w in sorted(v, key=lambda w: (round(w[2] / 6), w[1]))))); roman = lambda t: bool(re.search("[A-Za-z]{2}", t))
+    pick = lambda got, a, b, c, at: [(w[0], w[1] - 12 + at[0], w[2] - a / k + at[1], *w[3:6], ("cell", *c, w[6])) for w in got if a / k - 3 < w[2] + w[4] / 2 < b / k + 3 and w[5] > 15]
+    first = {q[2]: pick(got, *q) for q in spots}; cols = {}
+    for t in tabs:
+        for c in t.cells: cols.setdefault((id(t), round(c[0] / 6)), []).append(c)
+    english = {c for col in cols.values() if len(n := [roman(w[0]) for c in col for w in first.get(c, []) if re.search(r"[^\W\d_]", w[0])]) > 3 and sum(n) > .6 * len(n) for c in col}
+    sure = lambda v, c: sum((w[5] + (0 if c in english else 12 * _known(w[0]) - 15 * roman(w[0]))) * len(w[0]) for w in v) / max(1, sum(len(w[0]) for w in v))
+    ask = {"eng": [], "hin": []}
+    for q in spots:
+        v = first[q[2]]; plain = not re.search("[\u0900-\u097f]", "".join(w[0] for w in v))
+        if not v or min(w[5] for w in v) < (88 if digits(v) else 75) or roman(" ".join(w[0] for w in v)) and q[2] not in english: ask["eng" if v and digits(v) and plain or q[2] in english else "hin"].append(q)
+    out = []
+    for lang, qs in ask.items():
+        if not qs: continue
+        m = np.full(big.shape, 255, np.uint8)
+        for q in qs: m[q[0] - 6:q[1] + 6] = big[q[0] - 6:q[1] + 6]
+        new = ocr.words(m, k, 6, lang)
+        for q in qs:
+            c = q[2]; a, b = first[c], pick(new, *q); best = a if a and (not b or sure(a, c) >= sure(b, c)) else b
+            if len(digits(best)) < max(len(digits(a)), len(digits(b))): best = max(a, b, key=lambda v: len(digits(v)))  # never lose a figure
+            if digits(a) != digits(b) and digits(best) and not (sure(best, c) > 90 and best is a): best = [(*w[:5], min(w[5], 30), w[6]) if re.search(r"\d", w[0]) else w for w in best]  # readers disagree: show it as doubtful
+            first[c] = best
+    return [w for v in first.values() for w in v]
 
 
 def _counted(tabs, ws):
@@ -368,7 +379,7 @@ def _fit(bs, H, right):
         return max(len(b.lines) if f == 1 else 1, int(np.ceil(1.05 * f * sum(_wide(l.text) * l.size for l in b.lines) / room)))
     plans = [(1, 1, 1), (.75, 1, 1), (.5, 1, 1), (.5, .95, 1), (.35, .92, 1), (.3, .9, .96), (.2, .88, .92), (.15, .86, .88), (.1, .82, .84), (.1, .75, .78), (.1, .7, .7)]
     def high(g, p, f): return [max(1.1 * z * f, b.pitch * p) * lines(b, f) if para(b) else sum(_rows(b, p, f)) + .6 * len(b.heights) + 2 if b.heights else (b.bottom - b.y) * p for b, z in zip(bs, size)]
-    g, p, f = next((q for q in plans if top + sum(high(*q)) + sum(v * q[0] if v > 3 else v for v in gaps) < H - 34), plans[-1]); y = top
+    g, p, f = next((q for q in plans if top + sum(high(*q)) + sum(v * q[0] if v > 3 else v for v in gaps) < H - 44), plans[-1]); y = top
     for b, z, gap in zip(bs, size, [0] + [v * g if v > 3 else v for v in gaps]):
         y += gap
         if para(b):
@@ -417,11 +428,15 @@ def read(image, k):
                 marks.append((x + 4 * k, y + 4 * k, x + w - 4 * k, y + h - 4 * k)); z = text[y:y + h, x:x + w]; z[_grow(tint[y:y + h, x:x + w], 5)] = 255; pen[y:y + h, x:x + w] = tint[y:y + h, x:x + w]
     tint = pen  # the rest of the coloured ink is print
     leaders = _dots(text, k); ink &= text < 150 if leaders else True
-    ws = ocr.words(text, k)
-    if not ws: return [], [], 0
+    page, big, spots, dashes = _stack(tabs, text, k)
+    with ThreadPoolExecutor(2) as pool:
+        cut = spots[len(spots) // 2][0] - int(5 * k) if spots else 0; parts = [pool.submit(ocr.words, z, k, 6) for z in ((big[:cut], big[cut:]) if spots else ())]; ws = ocr.words(page, k)
+        cw = _cells(tabs, parts[0].result() + [(*w[:2], w[2] + cut / k, *w[3:6], ("low", *w[6])) for w in parts[1].result()], big, spots, k) + dashes if spots else []
+    if not ws and not cw: return [], [], 0
+    ws = ws + cw
     tall = st.median(w[4] for w in ws if len(w[0]) > 1 or len(ws) < 9) if any(len(w[0]) > 1 for w in ws) else 12
     ws = _sane(ws, tall)
-    ws = _second(ws, text, k); left = ink & ~drawn & ~_grow(tint, 5)
+    ws = _second([w for w in ws if w[6][0] not in ("cell", "dash")], page, k) + cw; left = ink & ~drawn & ~_grow(tint, 5)
     _strike(left, ws, k); lost = sum(n for *_, n in _comps(left) if n > 1.5 * k * k)
     if lost > .04 * ink.sum():  # the first look skipped some print: read just what is left
         more = _sane(ocr.words(np.where(_grow(left, 3), text, 255).astype(np.uint8), k, 11), tall, 60); ws += [(*w[:6], ("more", *w[6])) for w in more]; _strike(left, more, k)
@@ -431,7 +446,7 @@ def read(image, k):
     for m in art:  # letters found inside an emblem or a signature belong to the picture
         got = [w for w in ws if inside(w, m)]; box = slice(max(0, int(m[1])), int(m[3])), slice(max(0, int(m[0])), int(m[2]))
         if got and sum(len(w[0]) for w in got) < 12 and max(w[5] * (len(w[0]) > 3) for w in got) < 85: ws = [w for w in ws if w not in got]; left[box] |= ink[box]
-    if tabs: ws = _counted(tabs, _cells(tabs, text, ws, k)); _strike(left, ws, k)
+    if tabs: ws = _counted(tabs, ws); _strike(left, ws, k)
     starts = {}; tries = 0
     for w in ws: starts[w[6]] = min(starts.get(w[6], w), w, key=lambda v: v[1])
     for x, y, w, h, n in _comps(_grow(left, 4 * k)):  # a list number standing alone is easily overlooked
