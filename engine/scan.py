@@ -288,18 +288,20 @@ def read(image, k):
     vs = [b for b in vs if b[3] > 60 * k or any(t.bbox[0] - 4 <= b[0] / k <= t.bbox[2] + 4 and t.bbox[1] - 4 <= b[1] / k <= t.bbox[3] + 4 for t in tabs)]  # shorter ones are letter stems
     for x, y, w, h in [q for b in hs + vs + frame for q in bits.get(b, [b])]: drawn[max(0, y - 2):y + h + 2, max(0, x - 2):x + w + 2] = True
     text[drawn] = 255; shots = [_photo(a, m, k) for m in marks]; marks = []
-    if frame: only = np.zeros(ink.shape, bool); only[drawn] = True; box = [min(b[0] for b in frame) - 5, min(b[1] for b in frame) - 5, max(b[0] + b[2] for b in frame) + 5, max(b[1] + b[3] for b in frame) + 5]; only[int(box[1] + 9 * k):int(box[3] - 9 * k), int(box[0] + 9 * k):int(box[2] - 9 * k)] = False; shots.append(_photo(a, box, k, only))
+    for x, y, w, h in frame: shots.append(_photo(a, (x - 3 * k, y - 3 * k, x + w + 3 * k, y + h + 3 * k), k, drawn))  # a frame round the page, side by side
     tint = ink & ~drawn & ((hue := a.max(2).astype(int) - a.min(2)) > max(36, min(60, (np.median(hue[ink]) if ink.any() else 0) + 30)))
     if tint.any():  # a pen stroke is one piece, even where the ink looks black
         _, lab = cv2.connectedComponents((ink & ~drawn).astype(np.uint8)); size = np.bincount(lab.ravel()); part = np.bincount(lab.ravel(), tint.ravel()) / np.maximum(1, size); part[0] = 0; tint = (part > .3)[lab]
     for x0, y0, x1, y1, _ in bands: tint[y0:y1, x0:x1] = False
 
+    pen = np.zeros(ink.shape, bool)
     if 0 < tint.sum() < .4 * ink.sum():  # pen and stamp ink: coloured, unless it reads well as print
         only = np.where(_grow(tint, 3), text, 255).astype(np.uint8); blobs = [b for b in _comps(_grow(tint, 9 * k)) if b[4] and tint[b[1]:b[1] + b[3], b[0]:b[0] + b[2]].sum() > 3 * k * k]
         good = [w for w in ocr.words(only, k) if w[5] > 80 and len(w[0]) > 2] if blobs else []
         for x, y, w, h, _ in blobs:
             if sum(q[3] for q in good if x / k <= q[1] + q[3] / 2 <= (x + w) / k and y / k <= q[2] + q[4] / 2 <= (y + h) / k) < .45 * w / k:
-                marks.append((x + 4 * k, y + 4 * k, x + w - 4 * k, y + h - 4 * k)); z = text[y:y + h, x:x + w]; z[_grow(tint[y:y + h, x:x + w], 5)] = 255
+                marks.append((x + 4 * k, y + 4 * k, x + w - 4 * k, y + h - 4 * k)); z = text[y:y + h, x:x + w]; z[_grow(tint[y:y + h, x:x + w], 5)] = 255; pen[y:y + h, x:x + w] = tint[y:y + h, x:x + w]
+    tint = pen  # the rest of the coloured ink is print
     ws = ocr.words(text, k)
     if not ws: return [], [], 0
     tall = st.median(w[4] for w in ws if len(w[0]) > 1 or len(ws) < 9) if any(len(w[0]) > 1 for w in ws) else 12
@@ -321,7 +323,7 @@ def read(image, k):
             if mate and not any(v is not mate and v[6] == mate[6] and v[1] < mate[1] for v in ws): ws.append(("•", x / k, mate[2], w / k, mate[4], 99, mate[6]))
     ws.sort(key=lambda w: (str(w[6]), w[1])) if any(w[0] == "•" for w in ws) else None
     own = _grow(left | tint, 4 * k) & ~drawn  # a cut-out shows everything in its place but the words and lines that are typed
-    for w in ws: own[max(0, int((w[2] - 1) * k)):int((w[2] + w[4] + 1) * k), max(0, int((w[1] - 1) * k)):int((w[1] + w[3] + 1) * k)] = False
+    for w in ws: own[max(0, int((w[2] - 3) * k)):int((w[2] + w[4] + 3) * k), max(0, int((w[1] - 3) * k)):int((w[1] + w[3] + 3) * k)] = False
     for m in marks:  # an emblem or photo with no typed words in it is kept whole
         if not any(inside(w, m) for w in ws): own[max(0, int(m[1])):int(m[3]), max(0, int(m[0])):int(m[2])] = True
     own &= ~drawn; own |= _grow(tint, 3) & ~drawn; ws = _tidy(_rupee(ws, ink, k))
