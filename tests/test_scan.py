@@ -76,3 +76,22 @@ def test_word_fixes():
 def test_page_is_covered_by_strips():
     class P: width = 600; height = 800; images = [dict(x0=20, x1=580, top=i * 32, bottom=i * 32 + 32) for i in range(25)]
     assert scan.covered(P) > .85
+
+
+def test_punch_hole_goes_but_letters_near_the_edge_stay():
+    im = np.full((1700, 1200, 3), 255, np.uint8); cv2.circle(im, (80, 90), 22, (60, 60, 60), -1)
+    for i in range(8): cv2.putText(im, "HRBM"[i % 4], (400 + 32 * i, 120), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 0), 9)
+    ink = scan._clean(Image.fromarray(im), 2)[..., 0] < 128
+    assert not ink[60:120, 50:110].any() and ink[80:130, 390:660].sum() > .9 * (im[80:130, 390:660, 0] < 128).sum()
+
+
+def test_misread_list_number_is_corrected_by_its_neighbours():
+    seg = lambda t: scan.layout.Seg(0, 9, 0, 9, [scan.layout.Span(t + " शब्द", 9)])
+    s = [seg(t) for t in ("10.", "14.", "12,", "13.")]; scan._serials(s); assert [q.spans[0].text.split()[0] for q in s] == ["10.", "11.", "12,", "13."]
+    s = [seg(t) for t in ("10.", "20.", "30.")]; scan._serials(s); assert s[1].spans[0].text.startswith("20.")
+
+
+def test_dotted_blank_is_found():
+    g = _page()
+    for x in range(100, 400, 8): g[200:203, x:x + 3] = 0
+    (x, _, w), = scan._dots(g, 2); assert abs(x - 50) < 2 and abs(w - 148) < 5 and (g == 255).all()

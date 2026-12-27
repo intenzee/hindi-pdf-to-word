@@ -42,7 +42,7 @@ def _clean(image, k):
     H, W = ink.shape; _, lab, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
     for i, (x, y, w, h, n) in enumerate(stats[1:], 1):
         edge = (x <= 2 or x + w >= W - 2) and w < .1 * W or (y <= 2 or y + h >= H - 2) and h < .08 * H; side = min(x, y, W - x - w, H - y - h) < .13 * W
-        hole = side and 7 * k < w < 28 * k and .6 < w / h < 1.6 and n > .55 * w * h and np.ptp(a[y + h // 2, x + w // 2].astype(int)) < 60
+        hole = side and 7 * k < w < 28 * k and .6 < w / h < 1.6 and n > .62 * w * h and ink[max(0, y - int(6 * k)):y + h + int(6 * k), max(0, x - int(6 * k)):x + w + int(6 * k)].sum() < 1.15 * n and np.ptp(a[y + h // 2, x + w // 2].astype(int)) < 60
         if edge and (max(w, h) > 30 * k and n > .25 * w * h or n > .7 * w * h) or hole: a[y:y + h, x:x + w][_grow(lab[y:y + h, x:x + w] == i, 5)] = 255
     return a
 
@@ -169,10 +169,10 @@ def _wide(t):
 def _tone(c): return "%02X%02X%02X" % tuple(int(min(255, round(v / 32) * 32)) for v in c)
 
 
-def _photo(a, box, k, own=None):
+def _photo(a, box, k, own=None, white=205):
     x0, y0, x1, y1 = (max(0, int(v)) for v in box); c = a[y0:y1, x0:x1].copy()
     if min(c.shape[:2]) < 3: return None
-    x1, y1 = x0 + c.shape[1], y0 + c.shape[0]; c[c.min(2) > 205] = 255
+    x1, y1 = x0 + c.shape[1], y0 + c.shape[0]; c[c.min(2) > white] = 255
     if own is not None: c[~own[y0:y1, x0:x1]] = 255
     b = io.BytesIO(); Image.fromarray(c).save(b, "PNG", optimize=True)
     return layout.Picture(b.getvalue(), x0 / k, (x1 - x0) / k, (y1 - y0) / k, y0 / k, y1 / k, floating=True)
@@ -387,7 +387,7 @@ def read(image, k):
     if not ws: return [], [], 0
     marks = _joined(marks, 6 * k)
     art = sum((m[2] - m[0]) * (m[3] - m[1]) for m in marks + photos) / ink.size
-    if art > .22 and len(ws) < 25 or art > .35 and (len(ws) < 40 or len(ws) < 60 and st.mean(w[5] for w in ws) < 88): return [_photo(np.asarray(image.convert("RGB")), (0, 0, ink.shape[1], ink.shape[0]), k)], ws, 99  # words on artwork that cannot be read well: show the page itself
+    if art > .22 and len(ws) < 25 or art > .35 and (len(ws) < 40 or len(ws) < 60 and st.mean(w[5] for w in ws) < 88): return [_photo(np.asarray(image.convert("RGB")), (0, 0, ink.shape[1], ink.shape[0]), k, white=254)], ws, 99  # words on artwork that cannot be read well: show the page itself
     for x, y, w in leaders:
         mate = min((v for v in ws if v[0][0] != "." and v[2] + .5 * v[4] < y < v[2] + 1.25 * v[4]), key=lambda v: max(v[1] - x - w, x - v[1] - v[3]), default=None)
         top, h, line = (mate[2], mate[4], mate[6]) if mate else (y - tall, tall, ("dots", y)); ws.append(("." * max(5, int(w / 3.2)), x, top, w, h, 99, line))
