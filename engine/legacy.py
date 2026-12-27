@@ -24,7 +24,7 @@ MAP = {}
 for _part in _TABLE.replace("\n", "|").split("|"):
     _k, _v = _part.split(" ", 1)
     MAP[_k] = _v.replace("I", I)
-MAP.update({"|": "द्य", "f": I, "Z": REPH, "±": REPH + "ं", "Æ": "र्" + I, "Ç": IM, "É": "र्" + IM, "Ê": "ी" + REPH, "\xa0": " ", "\xad": ".", "\ue004": ".", "\ue005": "ऽ"})
+MAP.update({"|": "द्य", "f": I, "Z": REPH, "±": REPH + "ं", "Æ": "र्" + I, "Ç": IM, "É": "र्" + IM, "Ê": "ी" + REPH, "\xa0": " ", "\xad": ".", "\ue004": ".", "\ue010": "ध", "\ue011k": "त्र", "\ue011": "त्र्"})
 # "f" + "=k" is त्रि, while a bare "=k" is त्रा
 _KEYS = re.compile("|".join(sorted(map(re.escape, MAP), key=len, reverse=True)))
 
@@ -68,13 +68,23 @@ def convert(s: str):
     return "".join(t), ix
 
 
+def variant(wide):
+    """Sister fonts put a different shape on a few keys. The width of the shape tells: wide[letter] at size 1."""
+    n = wide.get("u") or 0; r = lambda k: wide[k] / n if n and k in wide else None; out = {}
+    if r("/") and r("/") > .9: out["/"] = "\ue010"  # a whole ध, not its half
+    if r("=") and r("=") < .75: out["="] = "\ue011"  # half of त्र
+    if r("(") and r(")") and r("(") > .5 and r(")") < .9: out.update({"(": "¼", ")": "½"})  # ordinary brackets
+    return out
+
+
 def to_unicode(s: str) -> str: return convert(s)[0]
 
 
 _SUPPORTED = re.compile(r"kruti\s*-?dev|krutidev|k(?:ruti)?\s*dev\s*0?\d\d|devlys|dev\s*lys|kruti\s*pad", re.I)
 _OTHER_OLD = re.compile(r"chanakya|shusha|shivaji|walkman|dvb|dv[-_ ]?tt|akruti|4c\s*gandhi|aps[-_ ]?dv|bhaskar|naidunia|agra\b|kundli|shree[-_ ]?dev|sdl[-_ ]?dev|yogesh|surekh", re.I)
 _ENGLISH = set("the of and to in is for on by with as be or this that are at from it was not an which shall will may no any all has have been under his her their such other date name if can also than more page yes who you your we".split())
-_HINDI_WORDS = set("""के की में को से है का पर द्वारा किया एवं कि कर गया विभाग हेतु और लिए तथा दिनांक करने हैं तक एक भी जा राज्य अन्य आवश्यक सेवा रूप जाने संख्या सरकार होने यह गई ही पत्र इस ने
+_HINDI_WORDS = set("""जनवरी फरवरी मार्च अप्रैल मई जून जुलाई सितम्बर सितंबर अक्टूबर नवम्बर नवंबर दिसम्बर दिसंबर सोमवार मंगलवार बुधवार गुरुवार शुक्रवार शनिवार रविवार कुल प्रश्न क्या बताने कृपा अध्याय परिचय तालिका परिशिष्ट विधान सभा मंत्री श्री श्रीमती अध्यक्ष
+के की में को से है का पर द्वारा किया एवं कि कर गया विभाग हेतु और लिए तथा दिनांक करने हैं तक एक भी जा राज्य अन्य आवश्यक सेवा रूप जाने संख्या सरकार होने यह गई ही पत्र इस ने
 साथ दिया हुए नहीं जिला किये मुख्य स्तर वाले विभिन्न समय प्रदान हो आयोग या अनुसार सभी अतिरिक्त परीक्षा प्रदेश था करना विकास किए किसी गए करते उपलब्ध जारी अधिकारी प्राप्त
 संबंधित उनके आदेश लोक आधार सचिव आयोजित अपने कार्य आवेदन उत्तर पदों गये इसके आर्थिक समस्त प्रति जो उक्त जिसमें प्रमाण अभ्यर्थियों इन चयन अन्तर्गत प्रस्तुत जाएगा नियम सूचना
 शासन प्रकार जाता वर्ष कार्यों सुनिश्चित नियमों प्रमुख निर्धारित पूर्ण जाना होगा शिक्षा भूमि अधिनियम निर्माण तैयार अनिवार्य क्षेत्र थी पद प्रक्रिया कार्यालय नाम समिति कोई
@@ -90,7 +100,7 @@ def _letters_give_it_away(sample, sure=False):
     """Do these keyboard letters turn into everyday Hindi words? sure: the file already has another old font."""
     w = [x for x in sample.split() if re.search("[A-Za-z]", x)][:4000]
     if not w: return False
-    e = sum(x.strip(".,;:()'\"").lower() in _ENGLISH for x in w); hits = [x for x in map(to_unicode, w) if x.strip(".,:;-()।") in _HINDI_WORDS]
+    e = sum(x.strip(".,;:()'\"").lower() in _ENGLISH for x in w); hits = [x for x in map(to_unicode, w) if x.strip(".,:;-()।?\"'“”") in _HINDI_WORDS]
     if sure and len(w) < 40: return bool(hits) and not e and len(hits) >= len(w) * .15
     return len(set(hits)) >= 2 and len(hits) > e * 2 and len(hits) >= len(w) * .08
 

@@ -67,11 +67,11 @@ def line_height(face): return LINE.get(face, 1.15)
 
 
 def nearest(sample):
-    """The Word font whose letters match these widths best. sample: {(letter, bold): width at size 1}"""
-    best = {}
+    """The Word font whose letters match these widths best. sample: {letter: width at size 1} -> (face, bold, how far off)"""
+    best = (None, False, 9)
     for f, t in _LATIN.items():
         if f == "Nirmala UI": continue
-        d = [abs(t[b][c] / 1000 - w) for (c, b), w in sample.items() if c in t[b] and c.isalnum()]
-        if len(d) >= 5: best[f] = sum(d) / len(d)
-    f = min(best, key=best.get, default=None)
-    return (f, best[f]) if f else (None, 9)
+        for b in (False, True):
+            d = [abs(t[b][c] / 1000 - w) for c, w in sample.items() if c in t[b] and c.isalnum()]
+            if len(d) >= 5 and sum(d) / len(d) < best[2] - .001: best = (f, b, sum(d) / len(d))
+    return best

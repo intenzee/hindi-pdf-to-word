@@ -86,7 +86,7 @@ def _dark(h): return h and sum(int(h[i:i + 2], 16) * w for i, w in ((0, .3), (2,
 # ---------- fonts ----------
 class Fonts(dict):
     """font name -> legacy | old_other | plain, plus the Word font and size factor that match it."""
-    def __init__(s): super().__init__(); s.scale, s.face = {}, {}
+    def __init__(s): super().__init__(); s.scale, s.face, s.bold, s.swap = {}, {}, {}, {}
 
 
 _FACES = [(re.compile(k, re.I), v) for k, v in (("courier|consolas|\\bmono", "Courier New"), ("calibri|carlito", "Calibri"), ("cambria|caladea", "Cambria"), ("verdana", "Verdana"), ("georgia", "Georgia"), ("tahoma", "Tahoma"), ("trebuchet", "Trebuchet MS"),
@@ -114,15 +114,17 @@ def fonts_of(pages):
         for f, t in joined.items():
             if k[f] == "plain": k[f] = legacy.font_kind(f, t, True)
     for f in k:
-        w = {t: st.median(v) for t, v in wide[f].items()}; name = f.split("+")[-1]
+        w = {t: st.median(v) for t, v in wide[f].items() if len(t) == 1}; name = f.split("+")[-1]; k.bold[f] = _bold(name)
+        if k[f] == "legacy": k.swap[f] = legacy.variant({chr(ord(t) - 0xF000) if 0xF020 <= ord(t) <= 0xF0FF else t: v for t, v in w.items()})
         if k[f] == "legacy" or re.search("[\u0915-\u0939]", joined[f]):
-            k.face[f] = "Nirmala UI"; k.scale[f] = 1 if "nirmala" in name.lower() else _hindi_scale(runs[f], w.get(" ", .3), k[f] == "legacy", _bold(name)); continue
-        face = next((v for r, v in _FACES if r.search(name)), None); s = {(t, _bold(name)): v for t, v in w.items() if len(t) == 1}
+            k.face[f] = "Nirmala UI"; k.scale[f] = 1 if "nirmala" in name.lower() else _hindi_scale(runs[f], w.get(" ", .3), k[f] == "legacy", k.bold[f]); continue
+        face = next((v for r, v in _FACES if r.search(name)), None)
         if not face:
-            near, off = metrics.nearest(s); mono = {round(v, 2) for (t, _), v in s.items() if t.isalnum()}
-            face = "Courier New" if len(mono) == 1 and len(s) > 9 else near or "Times New Roman"
-            if off > .09 and re.search("sans|gothic|ui\\b|myriad|poppins|roboto|open|lato|noto(?!.*serif)|frutiger|avant", name, re.I): face = "Arial"
-        both = [(v, metrics.width(t, face, b)) for (t, b), v in s.items() if t.isalnum()]
+            face, heavy, off = metrics.nearest(w); mono = {round(v, 2) for t, v in w.items() if t.isalnum()}
+            if off < .02: k.bold[f] = heavy  # a font without a name, known by its widths
+            if len(mono) == 1 and len(w) > 9: face = "Courier New"
+            elif off > .06: face = "Arial" if off < 9 and re.search("sans|gothic|ui\\b|myriad|poppins|roboto|open|lato|noto(?!.*serif)|frutiger|avant", name, re.I) else face or "Times New Roman"
+        both = [(v, metrics.width(t, face, k.bold[f])) for t, v in w.items() if t.isalnum()]
         r = sum(a for a, _ in both) / (sum(b for _, b in both) or 1) if len(both) > 7 else 1
         k.face[f], k.scale[f] = face, 1 if .94 < r < 1.06 or not .5 < r < 1.6 else min(1.15, max(.8, r))
     return k
@@ -379,7 +381,7 @@ def _runs(chars, kinds):
             twin = next((q for d in (0, 1, -1) if (q := seen.get((c["text"], round(c["x0"]) + d, round(y)))) and abs(q["x0"] - c["x0"]) < .9), None)
             if twin: twin["_bold"] = True; continue  # drawn twice to look bold
             seen[c["text"], round(c["x0"]), round(y)] = c
-        wide = not space and ink is not None and blanks >= 3 and c["x0"] - ink["x1"] > 2.2 * c["size"] and "courier" not in c["fontname"].lower()  # a column made with the space bar
+        wide = not space and ink is not None and blanks and c["x0"] - ink["x1"] > (2.2 if blanks >= 3 else 3.2) * c["size"] and "courier" not in c["fontname"].lower()  # a column made with the space bar
         if space: blanks += 1
         else: ink, blanks = c, 0
         if cur and not wide and abs(cur[-1]["_y"] - y) < c["size"] * .18 and -c["size"] * 1.6 < c["x0"] - cur[-1]["x1"] < c["size"] * (1.5 if cur[-1]["text"].isspace() else 1.0): cur.append(c)
@@ -397,9 +399,9 @@ _LETTER = re.compile("[\u0900-\u0903\u093a-\u094f\u0951-\u0957\u0962\u0963]")
 
 def _spans(chars, kinds, rules=(), links=()):
     """Turn a run of PDF letters into styled Word text. Old-font letters are converted together, so a style change in mid-word does no harm."""
-    items, prev = [], None
+    items, prev, swaps = [], None, getattr(kinds, "swap", {})
     for c in chars:
-        leg = kinds.get(c["fontname"]) == "legacy"; t = c["text"] if leg else _sign(c)
+        leg = kinds.get(c["fontname"]) == "legacy"; t = swaps.get(c["fontname"], {}).get(c["text"], c["text"]) if leg else _sign(c)
         if t.isspace(): t = " "
         if prev is not None and c["x0"] - prev["x1"] > c["size"] * .22 and not prev["text"].isspace() and t != " ": items.append((leg, " ", prev))
         items.append((leg, t, c)); prev = c
@@ -435,7 +437,7 @@ def _style(c, leg, kinds, rules, links):
     if "_s" in c: return c["_s"]
     fn = c["fontname"]; m = c.get("matrix"); mid, y, s = (c["x0"] + c["x1"]) / 2, c["_y"], c["size"]
     und = any(r[0] - 1 <= mid <= r[1] + 1 and -1 < r[2] - y < s * .34 for r in rules)
-    bold = _bold(fn) or c.get("_bold", False) or c.get("render_mode") == 2; it = "italic" in fn.lower() or "oblique" in fn.lower() or bool(m) and m[3] > 0 and abs(m[1]) < .01 * m[3] and .12 < m[2] / m[3] < .6
+    bold = getattr(kinds, "bold", {}).get(fn, _bold(fn)) or c.get("_bold", False) or c.get("render_mode") == 2; it = "italic" in fn.lower() or "oblique" in fn.lower() or bool(m) and m[3] > 0 and abs(m[1]) < .01 * m[3] and .12 < m[2] / m[3] < .6
     face = getattr(kinds, "face", {}).get(fn, "Times New Roman"); hindi = leg or face == "Nirmala UI" or bool(re.search("[\u0900-\u097f]", c["text"]))
     k = getattr(kinds, "scale", {}).get(fn, LEGACY_SCALE if leg else 1); col = c["_white"] if "_white" in c else _color(c.get("non_stroking_color"))
     c["_s"] = (max(4, round(s * k * 2) / 2), bold, it, und, None if col == WHITE and "_white" not in c else col, "Nirmala UI" if hindi else face, hindi, c.get("_unsure", False), next((u for u, a, t, b, d in links if a <= mid <= b and t - 1 <= y - s * .3 <= d + 1), ""))
@@ -448,7 +450,7 @@ def _raise(segs):
     for s in small:
         for h in segs:
             if h is s or id(h) in gone or h.size < s.size * 1.3 or not .08 < (h.y - s.y) / h.size < .7: continue
-            at_end, before = abs(s.x0 - h.x1) < h.size * .5, abs(h.x0 - s.x1) < h.size * .8
+            at_end, before = abs(s.x0 - h.x1) < h.size * .5, -h.size * .5 < h.x0 - s.x1 < 24 and h.x1 - h.x0 > 30
             if not (at_end or before): continue
             for c in s.chars: c["_sup"] = h.size
             h.chars = h.chars + s.chars if at_end else s.chars + h.chars; h.x0, h.x1 = min(h.x0, s.x0), max(h.x1, s.x1); gone.add(id(s)); break
@@ -457,12 +459,14 @@ def _raise(segs):
 
 def _blanks(segs, rules, box):
     """A rule with no words on it is a blank to fill in ("Name ______")."""
-    out = []
+    out = []; wide = max((s.x1 for s in segs), default=box[2]) - min((s.x0 for s in segs), default=box[0])
     for x0, x1, y, *_ in rules:
+        if box[3] - box[1] > 300 and x1 - x0 > .72 * wide: continue
         if not (box[0] - 2 <= x0 and x1 <= box[2] + 2 and box[1] <= y <= box[3]) or x1 - x0 > .75 * (box[2] - box[0]) and box[2] - box[0] > 250: continue
         if any(s.x0 < x1 - 3 and s.x1 > x0 + 3 and -1 < y - s.y < s.size * .45 for s in segs): continue
         near = [s for s in segs if abs(y - s.y) < s.size * .5]
-        size = near[0].size if near else 11; out.append(Seg(x0, x1, near[0].y if near else y, size, [Span("_" * max(3, int((x1 - x0) / (size * .5))), size, font="Times New Roman")]))
+        size, y = (near[0].size * (.8 if near[0].size > 12 else 1), near[0].y) if near else (11, y - 1); n = max(3, int((x1 - x0) / (size * .5)))
+        out.append(_seg([dict(text="_" * n, x0=x0, x1=x1, _y=y, size=size, fontname="blank", _s=(max(6, round(size * 2) / 2), False, False, False, None, "Times New Roman", False, False, ""))]))
     return out
 
 
@@ -478,7 +482,7 @@ def _lines(segs):
         joined = [l.segs[0]]
         for s in l.segs[1:]:
             p = joined[-1]
-            if (s.x0 - p.x1 < p.size * .9 or even) and bool(p.chars) == bool(s.chars): p.chars = p.chars + s.chars; p.x1 = max(p.x1, s.x1); p.size = max(p.size, s.size)  # near enough to be the same phrase
+            if (s.x0 - p.x1 < p.size * .9 or even): p.chars = p.chars + s.chars; p.x1 = max(p.x1, s.x1); p.size = max(p.size, s.size)  # near enough to be the same phrase
             else: joined.append(s)
         l.segs = joined
     return lines
@@ -519,6 +523,9 @@ def _main_size(l):
     return c.most_common(1)[0][0] if c else l.size
 
 
+def _sizes(l): return {s.size for g in l.segs for s in g.spans if len(s.text.strip()) > 2}
+
+
 def _first_word(l):
     g = l.segs[0]
     if not g.chars: return (g.x1 - g.x0)
@@ -549,9 +556,13 @@ def _paras(lines, left, right, ctx, depth=0):
             code = p.text.endswith("___") or p.segs[0].spans[0].font == "Courier New" and not depth and p.x1 < right - 40
             restyled = _all_bold(p) != _all_bold(l) and not l.segs[0].spans[0].bold == p.segs[-1].spans[-1].bold and p.x1 < right - l.size
             both = centred(p) and centred(l) and (p.x1 - p.x0 < .9 * width or l.x1 - l.x0 > p.x1 - p.x0 + 4)
-            if not (full and long and single and same and near and not code and not both and not restyled and abs(_main_size(l) - size) < max(1.1, .12 * size) and not _MARK.match(l.text)): flush()
+            if not (full and long and single and same and near and not code and not both and not restyled and (abs(_main_size(l) - size) < max(1.1, .12 * size) or _sizes(l) & _sizes(p)) and not _MARK.match(l.text)): flush()
         cur.append(l)
     flush()
+    for a, b in list(zip(out, out[1:])) + list(zip(out[1:], out)):  # one list, one shape: a short item follows its longer neighbour
+        if a.first < -2 and len(a.lines[0].segs) == 2 and len(b.lines) == 1 and len(b.lines[0].segs) == 1 and b.align == "left" and abs(b.lines[0].x0 - a.lines[0].x0) < 3:
+            _hang(b.lines[0], a.base + a.left)
+            if len(b.lines[0].segs) == 2: b.left, b.first, b.tabs = a.left, a.first, [a.left]
     return _signature(out, left, right)
 
 
@@ -732,7 +743,10 @@ def _columns(items, box):
         if not band: return
         a, b = [i for i in band if (i.x0 + i.x1) / 2 <= x], [i for i in band if (i.x0 + i.x1) / 2 > x]
         def running(q):  # do these look like lines of running text?
-            s = [i for i in q if isinstance(i, Seg)]; lo, hi = (min(i.x0 for i in s), max(i.x1 for i in s)) if s else (0, 0); return len(s) >= 6 and hi - lo > .22 * w and sum(i.x1 - i.x0 > .6 * (hi - lo) for i in s) >= .5 * len(s)
+            rows = {}
+            for i in q:
+                if isinstance(i, Seg): r = rows.setdefault(round(i.y / 3), [i.x0, i.x1]); r[0], r[1] = min(r[0], i.x0), max(r[1], i.x1)
+            lo, hi = (min(r[0] for r in rows.values()), max(r[1] for r in rows.values())) if rows else (0, 0); return len(rows) >= 6 and hi - lo > .22 * w and sum(r[1] - r[0] > .6 * (hi - lo) for r in rows.values()) >= .5 * len(rows)
         if running(a) and running(b):
             ya, yb = (min(map(top, a)), max(i.y for i in a)), (min(map(top, b)), max(i.y for i in b))
             if min(ya[1], yb[1]) - max(ya[0], yb[0]) > .4 * min(ya[1] - ya[0], yb[1] - yb[0]):
@@ -775,8 +789,11 @@ def arrange(segs, objs, box, ctx, depth=0, sides=None):
             return out
     left, right = sides or ((box[0] + 3, box[2] - 3) if depth == 1 else (min(s.x0 for s in segs), max(s.x1 for s in segs)))
     if not sides and depth != 1:
-        ends = sorted(s.x1 for s in segs); right = next((r for r in reversed(ends) if sum(abs(r - q) < 4 for q in ends) >= 3), right) if len(ends) > 5 else right
-        right = max([right] + [o.x1 for o in objs if isinstance(o, Table) and o.x1 < right + 12])
+        ends = sorted(s.x1 for s in segs); full = len(ends) > 5 and right - left > .55 * (box[2] - box[0])
+        if full: right = next((r for r in reversed(ends) if sum(abs(r - q) < 4 for q in ends) >= 3), right)
+        near = 12 if full else 9999; tb = [o for o in objs if isinstance(o, Table)]; left, right = min([left] + [o.x0 for o in tb if o.x0 > left - near]), max([right] + [o.x1 for o in tb if o.x1 < right + near])
+        if not full and right - left < .6 * (box[2] - box[0]):  # a page with a few words: give them the usual margins
+            m = min(left, box[2] - right, 72); left, right = m, box[2] - m
     out, rest = [], list(segs)
     for o in sorted(objs, key=lambda o: o.y):
         above = [s for s in rest if s.y - s.size * .3 < o.y]; beside = [s for s in rest if o.y <= s.y - s.size * .3 <= o.bottom]; gone = {id(s) for s in above + beside}; rest = [s for s in rest if id(s) not in gone]
@@ -824,9 +841,14 @@ def page_blocks(page, kinds, render=None, chars=None):
     if any(c.get("render_mode") == 3 for c in seen) and sum(c.get("render_mode") != 3 for c in seen) > 30: seen = [c for c in seen if c.get("render_mode") != 3]
     k = ink(page) if len(page.rects) + len(page.lines) + len(page.curves) < 60000 else Ink([], [], [], [])
     k.h = [b for b in k.h if b[1] > 0 and b[0] < W and 0 <= b[2] <= H]; k.v = [b for b in k.v if b[1] > 0 and b[0] < H and 0 <= b[2] <= W]
-    dark = [f for f in k.fills if _dark(f[4])]
-    for c in seen:
-        if _color(c.get("non_stroking_color")) == WHITE and any(f[0] <= c["x0"] and c["x1"] <= f[2] + 2 and f[1] <= c["_y"] - 1 <= f[3] for f in dark): c["_white"] = WHITE
+    on = lambda c, b: b[0] <= c["x0"] + 1 and c["x1"] <= b[2] + 2 and b[1] <= c["_y"] - 1 <= b[3]; plain = []
+    for c in seen:  # white letters show only on a dark ground; on bare paper nobody ever saw them
+        if _color(c.get("non_stroking_color")) == WHITE and not c["text"].isspace():
+            ground = [f[4] for f in k.fills if on(c, f)]
+            if ground and _dark(ground[-1]): c["_white"] = WHITE
+            elif not ground and not any(on(c, (m["x0"], m["top"], m["x1"], m["bottom"])) for m in page.images) and c.get("render_mode") != 2 and not k.odd: continue
+        plain.append(c)
+    seen = plain
     gs, free, frame = grids(k, W, H)
     figs = figures(page, k, gs, seen, W, H) if render else []
     inside = lambda x, y, b: b[0] <= x <= b[2] and b[1] <= y <= b[3]
@@ -872,9 +894,12 @@ def page_blocks(page, kinds, render=None, chars=None):
         g = gs[gi]; nr, nc = len(g.ys) - 1, len(g.xs) - 1; grid = [[None] * nc for _ in range(nr)]; words = False
         for ci, c in enumerate(g.cells):
             r, a, rs, cs, edges = c; b = g.box(c); area = (b[2] - b[0]) * (b[3] - b[1]); shade = None; got = fill((gi, ci), b, 1); words = words or bool(got)
-            for f in k.fills:
+            tint = Counter()
+            for f in k.fills:  # later colours cover earlier ones; strips of one colour add up
                 w, h = min(b[2], f[2]) - max(b[0], f[0]), min(b[3], f[3]) - max(b[1], f[1])
-                if w > 0 and h > 0 and w * h > .55 * area: shade = f[4]
+                if w > 0 and h > 0:
+                    tint[f[4]] += w * h
+                    if tint[f[4]] > .5 * area: shade = f[4]
             tilt = [t for t in turned if inside((t["x0"] + t["x1"]) / 2, (t["top"] + t["bottom"]) / 2, b)]; more = dict(edges=edges)
             if tilt and not got: got, more["turn"] = _sideways(tilt, kinds, ctx), "btLr" if tilt[0]["matrix"][1] > 0 else "tbRl"; words = True
             if shade == WHITE: shade = None

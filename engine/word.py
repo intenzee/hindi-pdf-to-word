@@ -11,6 +11,7 @@ from . import metrics
 from .layout import WHITE, Columns, Line, Para, Picture, Seg, Span, Table
 
 HINDI, LATIN = "Nirmala UI", "Times New Roman"
+LOG = None  # a list here collects the page plan, for checking
 NS = nsdecls("w", "r", "wp", "a", "pic")
 tw = lambda pt: int(round(pt * 20))  # points to twentieths, Word's unit
 
@@ -31,18 +32,18 @@ def _drop(s): return (.27 if s.hindi else .216) * _size(s)  # how far letters ha
 def _spans(b): return [s for l in b.lines for g in l.segs for s in g.spans if s.text.strip()] or [s for l in b.lines for g in l.segs for s in g.spans]
 
 
-def _rows_needed(b, width, off=0):
+def _rows_needed(b, width, k100=100):
     """How many lines Word will need for this paragraph."""
     x, n = b.first, 1; room = width - b.left - b.right + .5
     for i, l in enumerate(b.lines):
         for j, g in enumerate(l.segs):
             if j: x = max(x + 4, next((t - b.left for t in b.tabs if t - b.left > x), x + 36)) if i == 0 else x + 36
             for s in g.spans:
-                size, f, gap = _size(s), _face(s), metrics.width(" ", _face(s), s.bold) * _size(s)
+                f = _face(s); size = _size(s) * k100 / 100; gap = metrics.width(" ", f, s.bold) * size
                 for k, w in enumerate(s.text.split(" ")):
-                    if k: x += gap + off
+                    if k: x += gap
                     if not w: continue
-                    e = metrics.width(w, f, s.bold) * size + off * len(w)
+                    e = metrics.width(w, f, s.bold) * size
                     if x + e > room and x > 0: n += 1; x = 0
                     x += e
         x += 3
@@ -53,13 +54,13 @@ def _plan(b, width):
     """Pick the paragraph's line height, and squeeze it a little if it would need more lines than the original had."""
     ss = _spans(b); nat = max(map(_tall, ss)); b.squeeze = 0; n = _rows_needed(b, width); had = len(b.lines)
     if n > had:
-        for off in (-.1, -.2, -.3):
-            if _rows_needed(b, width, off) <= had: b.squeeze = off; n = had; break
+        for k in (99, 98, 97, 96, 95):
+            if _rows_needed(b, width, k) <= had: b.squeeze = k; n = had; break
         else:
             for _ in range(3):
                 if max(map(_size, ss)) <= 6: break
                 for s in ss: s.size = _size(s) - .5
-                n = _rows_needed(b, width, -.1); b.squeeze = -.1
+                n = _rows_needed(b, width, 96); b.squeeze = 96
                 if n <= had: break
             nat = max(map(_tall, ss))
     b.n = n; b.exact = b.pitch < nat - .2
@@ -89,11 +90,11 @@ class Out:
         if face != s.face: o.append(f'<w:rFonts w:ascii="{face}" w:hAnsi="{face}" w:eastAsia="{face}" w:cs="{face}"/>')
         if x.bold: o.append("<w:b/><w:bCs/>")
         if x.italic: o.append("<w:i/><w:iCs/>")
-        if x.color or x.link: o.append(f'<w:color w:val="{x.color or "0563C1"}"/>')
-        if squeeze: o.append(f'<w:spacing w:val="{tw(squeeze)}"/>')
+        if x.color: o.append(f'<w:color w:val="{x.color}"/>')
+        if squeeze: o.append(f'<w:w w:val="{squeeze}"/>')
         if size != s.size: o.append(f'<w:sz w:val="{int(size * 2)}"/><w:szCs w:val="{int(size * 2)}"/>')
         if x.unsure: o.append('<w:highlight w:val="yellow"/>')
-        if x.underline or x.link: o.append('<w:u w:val="single"/>')
+        if x.underline: o.append('<w:u w:val="single"/>')
         if x.sup: o.append('<w:vertAlign w:val="superscript"/>')
         return f'<w:rPr>{"".join(o)}</w:rPr>' if o else ""
 
@@ -164,8 +165,10 @@ def _height(b, width):
         for j, cell in enumerate(row):
             if not cell: continue
             bs, cs, rs = cell[:3]; y0 = b.y + sum(rows[:i]) if b.heights else None
-            h = _stack(bs, sum(b.w[j:j + cs]) - 2 * b.pad, y0)
-            if rs == 1: rows[i] = max(rows[i], h)
+            h = _stack(bs, sum(b.w[j:j + cs]) - 2 * _cell_pad(b, cell, j), y0)
+            had = sum(b.heights[i:i + rs]) - .6 if b.heights else 0
+            if had and had < h < had * 1.2 + 3: _shrink(bs, h - had - 2); h = max(had, _sum(bs) if all(isinstance(q, Para) for q in bs) else h)
+            if rs == 1: rows[i] = max(rows[i], h + .5)
             else: tall.append((i, rs, h))
     for i, rs, h in tall: rows[i + rs - 1] += max(0, h - sum(rows[i:i + rs]))
     b.tall = rows; return sum(rows)
@@ -177,13 +180,23 @@ def _padding(b):
     return min(5.4, max(1, sorted(v)[len(v) // 4])) if v else 3
 
 
+def _cell_pad(b, cell, j):
+    """Words that nearly touch the lines need a cell with less space inside."""
+    x0 = b.x0 + sum(b.widths[:j]); x1 = x0 + sum(b.widths[j:j + cell[1]]); ls = [l for p in cell[0] if isinstance(p, Para) for l in p.lines]
+    word = max((metrics.width(w, _face(s), s.bold) * _size(s) for l in ls for g in l.segs for s in g.spans for w in s.text.split()), default=0)
+    return b.pad if not ls or not b.borders else max(0, min([b.pad, (x1 - x0 - word) / 2 - .4] + [min(l.x0 - x0, x1 - l.x1) - .2 for l in ls]))
+
+
 def _stack(bs, width, top=None):
     """Heights of blocks under each other; sets the gap before each one."""
     y, total = top, 0
     for b in bs:
         if isinstance(b, Picture) and b.floating: b.top, b.end, b.before = b.y, b.bottom, 0; continue
-        h = _height(b, width); b.before = 0 if y is None else min(400, max(0, b.top - y)); y = b.end; total += h + b.before
-        if isinstance(b, Table) and b.before > 0 and False: total += 1
+        h = _height(b, width)
+        if y is not None and b.top < y - .2 and isinstance(b, Para) and b.pitch > 1:  # lines set closer than the font likes
+            nat = max(map(_tall, _spans(b))); new = max(.84 * nat, b.pitch - (y - b.top) / b.n); h -= (b.pitch - new) * b.n if new < b.pitch else 0
+            if new < b.pitch: b.pitch = new; b.exact = b.exact or new < nat - .2
+        b.before = 0 if y is None else min(400, max(0, b.top - y)); y = max(b.end, (y or 0) if b.top < (y or 0) else 0); total += h + b.before
     return total
 
 
@@ -201,7 +214,11 @@ def _emit(bs, out, left, right, tail=False):
             got.append(_table(b, out, left))
         elif isinstance(b, Columns): got.append(b)
         else:
-            shift = (b.base - left if b.base is not None else 0, right - b.edge if b.edge is not None else 0); p = _para(b, out, shift); p.before = b.before; got.append(p)
+            shift = (b.base - left if b.base is not None else 0, right - b.edge if b.edge is not None else 0)
+            if b.align == "center" and abs(shift[0] - shift[1]) < 6 and not b.left and not b.right: shift = (0, 0)
+            p = _para(b, out, shift); p.before = b.before
+            if p.shade and p.before > 1.5 and got and isinstance(got[-1], P) and got[-1].shade: got.append(_thin(p.before)); p.before = 0  # else Word colours the gap too
+            got.append(p)
     pins = "".join(g[1] for g in got if isinstance(g, tuple)); got = [g for g in got if not isinstance(g, tuple)]
     if pins:
         host = next((g for g in got if isinstance(g, P)), None)
@@ -243,9 +260,10 @@ def _table(b, out, left):
             if shade: shd = f'<w:shd w:val="clear" w:color="auto" w:fill="{shade}"/>'
             h = sum(b.tall[i:i + rs]); va = _stand(bs, h, b.y + sum(b.heights[:i]) if b.heights else None, sum(b.heights[i:i + rs]) if b.heights else 0) if not more.get("turn") else "center"
             if va != "top" and bs: bs[0].before = 0
-            a = xs[j] + b.pad; parts = _emit(bs, out, a, xs[j + cs] - b.pad, True) or [P()]
+            pad = _cell_pad(b, cell, j); a = xs[j] + pad; parts = _emit(bs, out, a, xs[j + cs] - pad, True) or [P()]
+            mar = f'<w:tcMar><w:left w:w="{tw(pad)}" w:type="dxa"/><w:right w:w="{tw(pad)}" w:type="dxa"/></w:tcMar>' if pad < b.pad - .3 else ""
             if isinstance(parts[-1], str): parts.append(_thin())
-            cells.append(f'<w:tc><w:tcPr><w:tcW w:w="{tw(w)}" w:type="dxa"/>' + (f'<w:gridSpan w:val="{cs}"/>' if cs > 1 else "") + ('<w:vMerge w:val="restart"/>' if rs > 1 else "") + tcb + shd + (f'<w:textDirection w:val="{more["turn"]}"/>' if more.get("turn") else "") + (f'<w:vAlign w:val="{va}"/>' if va != "top" else "") + f"</w:tcPr>{_join(parts)}</w:tc>")
+            cells.append(f'<w:tc><w:tcPr><w:tcW w:w="{tw(w)}" w:type="dxa"/>' + (f'<w:gridSpan w:val="{cs}"/>' if cs > 1 else "") + ('<w:vMerge w:val="restart"/>' if rs > 1 else "") + tcb + shd + mar + (f'<w:textDirection w:val="{more["turn"]}"/>' if more.get("turn") else "") + (f'<w:vAlign w:val="{va}"/>' if va != "top" else "") + f"</w:tcPr>{_join(parts)}</w:tc>")
             if rs > 1: over[j] = [rs - 1, cs, tcb, shd]
             j += cs
         size = f'<w:trHeight w:val="{tw(b.heights[i])}" w:hRule="atLeast"/>' if b.heights and b.heights[i] > 1 else ""
@@ -352,8 +370,9 @@ def build(pages) -> bytes:
         bs = [b for b in g["blocks"]]; _stack(bs, width, 0); tops = [b.top for b in bs if not getattr(b, "floating", False)]
         low = min((b.top for b in foot), default=H); floor = min(low - 1, H - 9); top = max(8, min(tops, default=40)); g["top_"] = top
         if head: top = max(top, max(b.end for b in head) + 1)
-        used = _stack(bs, width, top); room = floor - top - 1
+        used = _stack(bs, width, top); room = floor - top - 3
         end = max([b.end for b in bs if not getattr(b, "floating", False)] + [0])
+        if LOG is not None: LOG.append((i + 1, round(used), round(room), round(top), round(floor)))
         if used > room: _shrink(bs, used - room)
         look = lambda ps: "".join(_band_xml(b, out, g, no) for b in ps); h, f = look(head), look(foot)
         key = dict(W=W, H=H, L=g["L"], R=g["R"], border=bool(g["border"]), head=h, foot=f, hy=max(8, min((b.top for b in head), default=20)), fy=max(8, H - max((b.end for b in foot), default=H - 20)), floor=floor, top=top)
@@ -384,6 +403,10 @@ def _shrink(bs, over):
     for b in bs:
         if b.before > 3: b.before -= b.before * k * (.999 if k < 1 else .9)
     over -= gaps * min(k, .9 if k == 1 else 1)
+    for c in (b for b in bs if isinstance(b, Columns)):
+        for part in c.parts:
+            more = _sum(part) - (c.bottom - c.y) + min(0, over)
+            if more > 0: _shrink(part, more)
     if over > 1:
         ps = [b for b in bs if isinstance(b, Para)]; tall = sum(b.n * b.pitch for b in ps); q = max(.82, 1 - over / tall) if tall else 1
         for b in ps: b.pitch *= q; b.exact = b.exact or b.pitch < max(map(_tall, _spans(b)))
@@ -392,6 +415,9 @@ def _shrink(bs, over):
         for t in (b for b in bs if isinstance(b, Table) and b.heights):
             spare = [max(0, h - need) for h, need in zip(t.heights, _needs(t))]; q = min(1, over / (sum(spare) or 1)); t.heights = [h - s * q for h, s in zip(t.heights, spare)]; over -= sum(spare) * q
             if over < 1: break
+
+
+def _sum(bs): return sum(b.before + (b.n * b.pitch if isinstance(b, Para) else sum(b.tall) if isinstance(b, Table) else b.bottom - b.y) for b in bs if not getattr(b, "floating", False))
 
 
 def _needs(t):
