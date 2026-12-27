@@ -106,6 +106,7 @@ def test_reader_out_of_time_keeps_the_page_as_a_picture(monkeypatch):
 def test_dense_page_is_cut_at_its_gutters():
     g = _page(1200, 900)
     for x in (60, 480):
-        for y in range(60, 1100, 24): g[y:y + 12, x:x + 360] = 0
+        for y in range(60, 1100, 24):
+            for w in range(0, 360, 60): g[y:y + 12, x + w:x + w + 48] = 0
     boxes = scan._pieces(g, 2); assert len(boxes) >= 2 and all(b[2] <= 226 or b[0] >= 205 for b in boxes)
     assert sum((g[int(b[1] * 2):int(b[3] * 2), int(b[0] * 2):int(b[2] * 2)] == 0).sum() for b in boxes) == (g == 0).sum()

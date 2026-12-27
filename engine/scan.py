@@ -21,6 +21,15 @@ def covered(page):
     return float(m.mean())
 
 
+def hidden_text(data, number):
+    """True if the page looks the same without its text: a scan with somebody's reading laid behind it"""
+    import pypdfium2 as pdfium
+    from pypdfium2 import raw
+    d = pdfium.PdfDocument(data); p = d[number]; f = 700 / max(p.get_size()); a = np.asarray(p.render(scale=f).to_pil().convert("L")).astype(int); text = [o for o in p.get_objects(max_depth=1) if o.type == raw.FPDF_PAGEOBJ_TEXT]
+    for o in text: p.remove_obj(o)
+    same = (np.abs(a - np.asarray(p.render(scale=f).to_pil().convert("L"))) > 60).sum() < .02 * max(1, (a < 128).sum()); d.close(); return bool(text) and same
+
+
 def _comps(mask): n, _, s, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8); return s[1:]
 
 
@@ -29,13 +38,18 @@ def _grow(mask, w, h=None): return cv2.dilate(mask.astype(np.uint8), np.ones((ma
 
 def turned(image):
     """Quarter turns (anticlockwise, in degrees) that put a sideways or upside-down page upright"""
-    g = np.asarray(image.convert("L")); f = 1600 / max(g.shape); g = cv2.resize(g, None, fx=f, fy=f, interpolation=cv2.INTER_AREA); g = np.minimum(255, g / np.maximum(60, cv2.blur(cv2.dilate(g, np.ones((25, 25), np.uint8)), (25, 25))) * 255).astype(np.uint8)
+    full = g = np.asarray(image.convert("L")); f = 1600 / max(g.shape); g = cv2.resize(g, None, fx=f, fy=f, interpolation=cv2.INTER_AREA); g = np.minimum(255, g / np.maximum(60, cv2.blur(cv2.dilate(g, np.ones((25, 25), np.uint8)), (25, 25))) * 255).astype(np.uint8)
     u = (g < 150).astype(np.uint8); rule = cv2.morphologyEx(u, cv2.MORPH_OPEN, np.ones((1, 60), np.uint8)) | cv2.morphologyEx(u, cv2.MORPH_OPEN, np.ones((60, 1), np.uint8)); ink = (u & ~_grow(rule, 3)).astype(np.float32); ink = ink[40:-40, 40:-40]; rows, cols = (float((np.diff(ink.sum(i)) ** 2).mean()) / ink.shape[i] for i in (1, 0))
-    H, W = g.shape; box = g[H // 5:H // 2] if H > W else g[:, W // 5:W // 2]; box = g[H // 4:H * 3 // 4, W // 8:W * 7 // 8] if cols > rows else box
+    def crop():  # the densest part of the page at full sharpness, without the long lines of tables
+        side = 640; s = cv2.boxFilter(np.pad(ink, 40), -1, (side, side), normalize=False, borderType=cv2.BORDER_CONSTANT); y, x = np.unravel_index(int(s.argmax()), s.shape); y, x = (int(np.clip(v - side // 2, 0, max(0, n - side))) for v, n in zip((y, x), g.shape))
+        z = cv2.resize(full[int(y / f):int((y + side) / f), int(x / f):int((x + side) / f)], None, fx=1.6 * f, fy=1.6 * f, interpolation=cv2.INTER_AREA if f < .625 else cv2.INTER_CUBIC); d = (z < 170).astype(np.uint8)
+        z = z.copy(); z[_grow(cv2.morphologyEx(d, cv2.MORPH_OPEN, np.ones((1, 260), np.uint8)) | cv2.morphologyEx(d, cv2.MORPH_OPEN, np.ones((260, 1), np.uint8)), 3) > 0] = 255; return z
     def reads(t):  # letters in real words; figures and noise prove nothing
-        r = ocr.words(np.ascontiguousarray(np.rot90(box, t // 90)), 1600 / 842, 6); return sum(len(w[0]) for w in r if len(w[0]) > 2 and (_known(w[0]) and w[5] > 50 or re.fullmatch("[A-Za-z]{4,}[,.]?", w[0]) and w[5] > 85))
-    if cols > rows: got = {t: reads(t) for t in (0, 90, 270)}; best = max(got, key=got.get); return best if got[best] > 40 + 2 * got[0] else 0  # turn only on clear proof
-    return 0 if _upright(g) or reads(180) < 40 + 2 * reads(0) else 180
+        r = ocr.words(np.ascontiguousarray(np.rot90(box, t // 90)), 1.6 * 1600 / 842, 6, "hin"); return sum(len(w[0]) for w in r if len(w[0]) > 2 and (_known(w[0]) and w[5] > 50 or re.fullmatch("[A-Za-z]{4,}[,.]?", w[0]) and w[5] > 85))
+    if cols <= rows and _upright(g): return 0
+    box = crop(); turns = (0, 90, 270) if cols > rows else (0, 180)
+    with ThreadPoolExecutor(2) as pool: got = dict(zip(turns, pool.map(reads, turns)))
+    best = max(got, key=got.get); return best if got[best] > 20 + 2 * got[0] else 0  # turn only on clear proof
 
 
 def _upright(g):
@@ -156,6 +170,10 @@ def _tables(hs, vs, shape, k):
             for spot in (st.median(q[0] for q in h), st.median(q[0] + q[2] for q in h)):
                 same = [q for q in h if min(abs(q[0] - spot), abs(q[0] + q[2] - spot)) < 5 * k]
                 if len(same) > .6 * len(h) and all(abs(b[0] - spot) > 9 * k for b in v): v.append((int(spot), int(min(q[1] for q in same)), 3, int(max(q[1] for q in same) - min(q[1] for q in same))))
+        if len(h) > 1 and len(v) > 2:  # walls that run on past the last rule: the table goes on to the next page
+            low, high = max(q[1] for q in h), min(q[1] for q in h); ends = [b[1] + b[3] for b in v if b[1] + b[3] > low + 18 * k]; tops = [b[1] for b in v if b[1] < high - 18 * k]; L, R = min(b[0] for b in v), max(b[0] for b in v)
+            if len(ends) > 1: h.append((L, int(st.median(ends)), R - L, 3))
+            if len(tops) > 1: h.append((L, int(st.median(tops)), R - L, 3))
         h = [q for q in h if not (min((abs(b[0] - q[0]) for b in v), default=0) > 2.5 * k and min((abs(b[0] - q[0] - q[2]) for b in v), default=0) > 2.5 * k)]  # an underline stops short of the walls
         if len(h) < 2 or len(v) < 2 or W < 60 * k or H < 14 * k: continue
         def axis(q, gap=5):
@@ -193,7 +211,10 @@ def _dots(text, k):
     return out
 
 
-def _wide(t):
+def _wide(t): return max(.25, _sum(t))
+
+
+def _sum(t):
     """Rough printed width of the text at 1 pt, to find the type size that fills the same line"""
     return sum(.27 if c == " " else .5 if c == "_" else 0 if c in "\u0901\u0902\u0941\u0942\u0943\u0947\u0948" else -.2 if c == "\u094d" else .27 if "\u093e" <= c <= "\u094c" else .62 if "\u0900" <= c <= "\u097f" else .46 if c.islower() else .68 if c.isupper() else .5 if c.isdigit() else .3 for c in t)
 
@@ -227,7 +248,8 @@ def _second(ws, text, k):
     score = lambda t, sure: sure + 25 * _known(t) - 25 * latin(t)
     rows = {}
     for w in ws: rows.setdefault(w[6], []).append(w)
-    hindi = lambda r: sum(bool(re.search("[\u0900-\u097f]", w[0])) for w in r) > .5 * len(r) and len(r) > 1; ask = [r for r in rows.values() if hindi(r) and any(odd(w) or re.fullmatch(r"\(?[23]0?[0-9]?[90]0\)?", w[0]) for w in r)]
+    deva = sum(bool(re.search("[०-९]", w[0])) for w in ws) >= 3; figure = lambda w: deva and re.fullmatch(r"\W*\w{1,4}\W*", w[0]) and re.search("[0-9]", w[0])  # on pages with १२३ the first reader takes १ for 9
+    hindi = lambda r: deva and any(map(figure, r)) or sum(bool(re.search("[\u0900-\u097f]", w[0])) for w in r) > .5 * len(r) and len(r) > 1; ask = [r for r in rows.values() if hindi(r) and any(odd(w) or figure(w) or re.fullmatch(r"\(?[23]0?[0-9]?[90]0\)?", w[0]) for w in r)]
     if not ask: return ws
     m = np.full(text.shape, 255, np.uint8)
     for r in ask: b = slice(max(0, int((min(w[2] for w in r) - 2) * k)), int((max(w[2] + w[4] for w in r) + 2) * k)), slice(max(0, int((min(w[1] for w in r) - 3) * k)), int((max(w[1] + w[3] for w in r) + 3) * k)); m[b] = text[b]
@@ -239,6 +261,9 @@ def _second(ws, text, k):
         if id(w) in names and re.fullmatch(r"\(?[23]0?[0-9]?[90]0\)?", w[0]):  # 3090 is how the reader sees उ0प्र0
             hit = [n for n in new if abs(n[1] - w[1]) < 4 and STATE.match(n[0])]
             if hit: w = ("उ0प्र0" if "उ" in hit[0][0] else "म0प्र0", *w[1:5], 80, w[6])
+        if id(w) in names and figure(w):
+            hit = [n for n in new if abs(n[1] - w[1]) < 4 and abs(n[1] + n[3] - w[1] - w[3]) < 4 and min(n[2] + n[4], w[2] + w[4]) - max(n[2], w[2]) > .5 * w[4] and re.fullmatch(r"\W*[०-९]{1,4}\W*", n[0])]
+            if hit and hit[0][5] > 40: w = (hit[0][0], *w[1:5], max(hit[0][5], 61), w[6])
         if w[5] < 55 and len(w[0]) > 9 and n_eng < 3:  # web and mail addresses come out right only in English
             n_eng += 1; q = text[max(0, int((w[2] - 2) * k)):int((w[2] + w[4] + 2) * k), max(0, int((w[1] - 3) * k)):int((w[1] + w[3] + 3) * k)]; v = ocr.words(cv2.copyMakeBorder(q, 30, 30, 30, 30, cv2.BORDER_CONSTANT, value=255), k, 7, "eng"); t = "".join(u[0] for u in v)
             if re.search(r"http|www|@|\.(in|com|org)", t): w = (t, *w[1:5], max(56, st.mean(u[5] for u in v)), w[6])
@@ -264,10 +289,12 @@ STATE = re.compile(r"^\W*[उम]0?\s?प्र[0०]?")
 
 def _serials(segs):
     """A list number that breaks a run (10, 14, 12) is a misreading: its neighbours say what it was"""
-    first = [(s, m) for s in segs if (m := re.match(r"^(\(?)(\d{1,3})([.,)])(?!\d)", s.spans[0].text))]
-    for (_, a), (s, b), (_, c) in zip(first, first[1:], first[2:]):
-        n = int(a[2]) + 1
-        if int(c[2]) == n + 1 and int(b[2]) != n and a[1] == b[1] == c[1]: s.spans[0].text = f"{b[1]}{n}{b[3]}" + s.spans[0].text[b.end():]
+    first = [(s, m) for s in segs if (m := re.match(r"^(\(?)(\d{1,3})([.,)])(?!\d)", s.spans[0].text))]; num = [int(m[2]) for _, m in first]
+    old = sum("०" <= m[2][0] <= "९" for _, m in first) > .5 * len(first)  # the list is numbered १, २, ३
+    for i, (s, m) in enumerate(first):
+        want = [num[j] - j + i for j in (i - 2, i - 1, i + 1, i + 2) if 0 <= j < len(num) and first[j][1][1] == m[1]]; n = max(want, key=want.count, default=0)
+        if n < 1 or want.count(n) < 2 or want.count(n) < len(want) - 1 or n == num[i] and (not old or m[2][0] >= "०"): continue
+        s.spans[0].text = m[1] + (str(n).translate(str.maketrans("0123456789", "०१२३४५६७८९")) if old else str(n)) + m[3] + s.spans[0].text[m.end():]; num[i] = n
 
 
 def _tidy(ws):
@@ -463,7 +490,7 @@ def read(image, k):
         only = np.where(_grow(tint, 3), text, 255).astype(np.uint8); blobs = [b for b in _comps(_grow(tint, 9 * k)) if b[4] and tint[b[1]:b[1] + b[3], b[0]:b[0] + b[2]].sum() > 3 * k * k]
         good = [w for w in ocr.words(only, k) if w[5] > 80 and len(w[0]) > 2] if blobs else []
         for x, y, w, h, _ in blobs:
-            if sum(q[3] for q in good if x / k <= q[1] + q[3] / 2 <= (x + w) / k and y / k <= q[2] + q[4] / 2 <= (y + h) / k) < .45 * w / k:
+            if sum(q[3] * q[4] for q in good if x / k <= q[1] + q[3] / 2 <= (x + w) / k and y / k <= q[2] + q[4] / 2 <= (y + h) / k) < .3 * max(1, w / k - 9) * max(1, h / k - 9):  # print fills its box with words; a stamp or signature does not
                 marks.append((x + 4 * k, y + 4 * k, x + w - 4 * k, y + h - 4 * k)); z = text[y:y + h, x:x + w]; z[_grow(tint[y:y + h, x:x + w], 5)] = 255; pen[y:y + h, x:x + w] = tint[y:y + h, x:x + w]
     tint = pen  # the rest of the coloured ink is print
     leaders = _dots(text, k); ink &= text < 150 if leaders else True
@@ -536,7 +563,7 @@ def read(image, k):
     for (home, _), r in rows.items():
         if home >= 0: inn.setdefault(next(n for n, t in enumerate(tabs) if cells[home] in t.cells), []).extend(high(w) for w in r if len(w[0]) > 1 and re.search(r"\w", w[0]))
     for (home, _), r in rows.items():
-        r.sort(key=lambda w: w[1]); h = st.median([w[4] for w in r if w[5] > 60 and len(w[0]) > 1] or [w[4] for w in r]); n = len(" ".join(w[0] for w in r)); size = max(6, round(2 * body * low / usual_high) / 2) if n > 5 and (low := st.median(high(w) for w in r)) < .74 * usual_high else body if h < 1.25 * tall else round(min(fit(r), body * h / tall * 1.15)) if n > 5 else round(body * h / tall) if h > 1.6 * tall and min(w[5] for w in r) > 80 else body; y = st.median(w[2] + w[4] for w in r) - size * .2; parts = [[r[0]]]
+        r.sort(key=lambda w: w[1]); h = st.median([w[4] for w in r if w[5] > 60 and len(w[0]) > 1] or [w[4] for w in r]); n = len(" ".join(w[0] for w in r)); size = max(6, round(2 * body * low / usual_high) / 2) if n > 5 and (low := st.median(high(w) for w in r)) < .74 * usual_high and fit(r) < .85 * body else body if h < 1.25 * tall else round(min(fit(r), body * h / tall * 1.15)) if n > 5 else round(body * h / tall) if h > 1.6 * tall and min(w[5] for w in r) > 80 else body; y = st.median(w[2] + w[4] for w in r) - size * .2; parts = [[r[0]]]
         full = home < 0 and r[0][1] < lo + 6 * size and r[-1][1] + r[-1][3] > hi - 2 * size  # a justified line has wide gaps, but it is one line
         for p, w in zip(r, r[1:]): parts.append([w]) if w[1] - p[1] - p[3] > (4 if full and sum(len(v[0]) for v in parts[-1]) > 5 else 2.2) * size else parts[-1].append(w)
         if home >= 0: v = inn[next(n for n, t in enumerate(tabs) if cells[home] in t.cells)]; size = min(body, max(6, round(2 * body * st.median(v) / usual_high) / 2)) if v else body; size = max(6, .75 * size, min(size, int(2 * (cells[home][2] - cells[home][0] - 9) / 1.06 / max(_wide(" ".join(w[0] for w in q)) for q in parts)) / 2)); size = max(4.5, min(size, int(2 * (cells[home][2] - cells[home][0] - 8.5) / 1.06 / max(_wide(w[0]) for w in r)) / 2))  # a cell's line must fit the cell

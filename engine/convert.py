@@ -36,6 +36,7 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             text = "".join(c["text"] for c in page.chars)
             big = scan.covered(page) > .6
             if len(used) < 15 and page.images or big and len(used) < 40: scans.append(i + 1)
+            elif big and scan.hidden_text(data, i): scans.append(i + 1)
             elif sum(kinds[c["fontname"]] == "old_other" for c in used) > .2 * max(1, len(used)): old.append(i + 1)
             elif legacy.looks_damaged(text): hurt.append(i + 1)
             elif big and not any(kinds[c["fontname"]] == "legacy" for c in used) and not legacy.reads_well(text): scans.append(i + 1)  # a scan with junk text hidden behind it
