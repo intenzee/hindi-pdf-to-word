@@ -140,7 +140,9 @@ def _tone(c): return "%02X%02X%02X" % tuple(int(min(255, round(v / 32) * 32)) fo
 
 
 def _photo(a, box, k, own=None):
-    x0, y0, x1, y1 = (max(0, int(v)) for v in box); c = a[y0:y1, x0:x1].copy(); c[c.min(2) > 205] = 255
+    x0, y0, x1, y1 = (max(0, int(v)) for v in box); c = a[y0:y1, x0:x1].copy()
+    if min(c.shape[:2]) < 3: return None
+    x1, y1 = x0 + c.shape[1], y0 + c.shape[0]; c[c.min(2) > 205] = 255
     if own is not None: c[~own[y0:y1, x0:x1]] = 255
     b = io.BytesIO(); Image.fromarray(c).save(b, "PNG", optimize=True)
     return layout.Picture(b.getvalue(), x0 / k, (x1 - x0) / k, (y1 - y0) / k, y0 / k, y1 / k, floating=True)
@@ -174,6 +176,19 @@ def _second(ws, text, k):
         if w[5] < 55 and len(w[0]) > 9 and n_eng < 3:  # web and mail addresses come out right only in English
             n_eng += 1; q = text[max(0, int((w[2] - 2) * k)):int((w[2] + w[4] + 2) * k), max(0, int((w[1] - 3) * k)):int((w[1] + w[3] + 3) * k)]; v = ocr.words(cv2.copyMakeBorder(q, 30, 30, 30, 30, cv2.BORDER_CONSTANT, value=255), k, 7, "eng"); t = "".join(u[0] for u in v)
             if re.search(r"http|www|@|\.(in|com|org)", t): w = (t, *w[1:5], max(56, st.mean(u[5] for u in v)), w[6])
+        out.append(w)
+    return out
+
+
+def _rupee(ws, ink, k):
+    """The reader has no rupee sign and turns it into a figure (₹50 became 250). The sign has two bars across its top; no figure has."""
+    out = []
+    for w in ws:
+        if re.search(r"^\W?[^\W_][0-9]", w[0]) and w[5] < 99:
+            z = ink[max(0, int((w[2] - 1) * k)):int((w[2] + w[4] + 1) * k), max(0, int((w[1] - 1) * k)):int((w[1] + w[3] + 1) * k)]; c = [b for b in _comps(z) if b[3] > .45 * z.shape[0]] if z.size else []
+            if len(c) > 1:
+                x, y, u, h, _ = min(c, key=lambda b: b[0]); top = z[y:y + int(.42 * h), x:x + u].mean(1) > .8; starts = np.flatnonzero(np.diff(np.r_[0, top.astype(int)]) == 1)
+                if len(starts) >= 2 and starts[0] < .08 * h and .14 * h < starts[1] < .36 * h and .5 * h < u < h: w = (re.sub(r"[^\W_]", "₹", w[0], count=1), *w[1:])
         out.append(w)
     return out
 
@@ -274,7 +289,7 @@ def read(image, k):
     for x, y, w, h in [q for b in hs + vs + frame for q in bits.get(b, [b])]: drawn[max(0, y - 2):y + h + 2, max(0, x - 2):x + w + 2] = True
     text[drawn] = 255; shots = [_photo(a, m, k) for m in marks]; marks = []
     if frame: only = np.zeros(ink.shape, bool); only[drawn] = True; box = [min(b[0] for b in frame) - 5, min(b[1] for b in frame) - 5, max(b[0] + b[2] for b in frame) + 5, max(b[1] + b[3] for b in frame) + 5]; only[int(box[1] + 9 * k):int(box[3] - 9 * k), int(box[0] + 9 * k):int(box[2] - 9 * k)] = False; shots.append(_photo(a, box, k, only))
-    tint = ink & ~drawn & (a.max(2).astype(int) - a.min(2) > 60)
+    tint = ink & ~drawn & ((hue := a.max(2).astype(int) - a.min(2)) > max(36, min(60, (np.median(hue[ink]) if ink.any() else 0) + 30)))
     if tint.any():  # a pen stroke is one piece, even where the ink looks black
         _, lab = cv2.connectedComponents((ink & ~drawn).astype(np.uint8)); size = np.bincount(lab.ravel()); part = np.bincount(lab.ravel(), tint.ravel()) / np.maximum(1, size); part[0] = 0; tint = (part > .3)[lab]
     for x0, y0, x1, y1, _ in bands: tint[y0:y1, x0:x1] = False
@@ -305,9 +320,11 @@ def read(image, k):
             mate = min((v for v in ws if 3 < v[1] - (x + w) / k < 32 and v[2] < (y + h / 2) / k < v[2] + v[4]), key=lambda v: v[1], default=None)
             if mate and not any(v is not mate and v[6] == mate[6] and v[1] < mate[1] for v in ws): ws.append(("•", x / k, mate[2], w / k, mate[4], 99, mate[6]))
     ws.sort(key=lambda w: (str(w[6]), w[1])) if any(w[0] == "•" for w in ws) else None
-    own = ~drawn | _grow(tint, 3)  # a cut-out shows everything in its place but the words and lines that are typed
+    own = _grow(left | tint, 4 * k) & ~drawn  # a cut-out shows everything in its place but the words and lines that are typed
     for w in ws: own[max(0, int((w[2] - 1) * k)):int((w[2] + w[4] + 1) * k), max(0, int((w[1] - 1) * k)):int((w[1] + w[3] + 1) * k)] = False
-    own |= _grow(tint, 3) & ~drawn; ws = _tidy(ws)
+    for m in marks:  # an emblem or photo with no typed words in it is kept whole
+        if not any(inside(w, m) for w in ws): own[max(0, int(m[1])):int(m[3]), max(0, int(m[0])):int(m[2])] = True
+    own &= ~drawn; own |= _grow(tint, 3) & ~drawn; ws = _tidy(_rupee(ws, ink, k))
     if not ws: return [], [], 0
     marks = _joined(marks, 6 * k)
     # words -> lines, with thickness for bold and drawn lines for underline
@@ -367,4 +384,4 @@ def read(image, k):
                 for p in c[0]: p.exact = True; p.pitch = max(p.lines[0].size, min(p.pitch, room - .5))
     for p in [b for b in out if isinstance(b, layout.Para) and len(b.lines) == 1 and b.align == "left"]: p.right = -max(0, min(30, W / k - hi - 16))  # a short line may run into the margin rather than wrap
     out.sort(key=lambda b: b.y); _fit(out, H / k, max((s.x1 for s in segs), default=0))
-    return shots[:20] + [_photo(a, m, k, own) for m in marks[:20]] + out, ws, st.mean(w[5] for w in ws)
+    return [p for p in shots[:20] + [_photo(a, m, k, own) for m in marks[:20]] if p] + out, ws, st.mean(w[5] for w in ws)
