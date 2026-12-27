@@ -18,6 +18,7 @@ _BLANK = " \t\n\r\xa0\xad\u200b\u200c\u200d"
 DEBUG = 0
 _DEVA = dict(zip("0123456789", "०१२३४५६७८९"))
 _ODD = re.compile(f"^\u094d{_C}.|{I}.|[\u0915-\u0939\u093e-\u094c\u0900-\u0903]{_C}")  # no one shape holds the end of a letter and the start of the next
+_OLD_NAME = re.compile(r"(?<=[a-z])[-_ ]?\d+[a-z]*$|(?<=-dev)-\d+$|(?<=dev7)-.*$|(normal|light|medium|narrow)+$", re.I)
 _LEADER = set("._…-")
 _LEN = (.02, .012, .005, .004, .001, .001)
 
@@ -28,6 +29,14 @@ def _drawn(text, late):
         r, body, signs = m[1], m[2], m[3]; pre = I if "ि" in signs else ""; signs = signs.replace("ि", ""); r = REPH if r else ""
         return pre + body + (signs + r if late else r + signs)
     return _SYLLABLE.sub(one, text)
+
+
+_PARTS = str.maketrans({"ो": "ाे", "ौ": "ाै", "आ": "अा", "ओ": "अाे", "औ": "अाै", "ऑ": "अाॅ", "ॉ": "ाॅ", "ऐ": "एे", "ई": "इ" + REPH})
+
+
+def _spelled(text, old):
+    """The ways a word may be drawn. Old fonts build ो, आ, ई ... from two or three shapes."""
+    ways = {_drawn(text, False), _drawn(text, True)}; return ways | {t.translate(_PARTS) for t in ways} if old else ways
 
 
 def _clean(t): return unicodedata.normalize("NFC", t).replace("\u200d", "").replace("\u200c", "")
@@ -104,7 +113,7 @@ def _blanks(pages, read):
 
 class _Shapes:
     """What each shape says: votes for every reading, on top of what the file claims."""
-    def __init__(s): s.votes, s.claim, s.memo, s.strict, s.kin = defaultdict(Counter), {}, {}, False, {}; s.flat, s.home, s.deva = set(), {}, set()  # flat: signs without a width of their own
+    def __init__(s): s.votes, s.claim, s.memo, s.strict, s.kin = defaultdict(Counter), {}, {}, False, {}; s.flat, s.home, s.deva, s.old = set(), {}, set(), False  # flat: signs without a width of their own
 
     def prior(s, g, t):
         c = s.claim[g]; k = s.kin.get((s.home[g[0]], g[1]))
@@ -145,7 +154,7 @@ class _Shapes:
             s.strict = turn > 3
             votes = defaultdict(Counter)
             for (shapes, text), n in pairs.items():
-                ways = [f for f in {t: s.fit(shapes, t) for t in (_drawn(text, False), _drawn(text, True))}.values() if f]
+                ways = [f for f in {t: s.fit(shapes, t) for t in _spelled(text, s.old)}.values() if f]
                 if ways:
                     for g, t in zip(shapes, max(ways)[1]): votes[g][t] += min(n, 4)
             s.votes, s.memo = votes, {}; all_ = defaultdict(Counter)
@@ -195,13 +204,16 @@ def _rare(s, runs, match):
     return out[:60]
 
 
-def mend(pages, read, look=None):
-    """pages: {number: page} with wrong letters; read: {number: words read from its picture}; look: reads cut-out words again.
+def mend(pages, read, look=None, old=()):
+    """pages: {number: page} with wrong letters; read: {number: words read from its picture}; look: reads cut-out words again; old: fonts whose letters mean nothing.
     Puts right the letters it can. -> numbers done"""
     s, runs, match, pairs = _Shapes(), {}, {}, Counter()
-    blank = _blanks(pages, read)
+    blank = _blanks(pages, read); s.old = bool(old)
     for p, page in pages.items():
-        layout.baselines(page); runs[p] = _words([c for c in page.chars if c.get("upright", True)], blank); match[p] = _pairs(runs[p], read.get(p, ()))
+        layout.baselines(page)
+        for c in page.chars:
+            if c["fontname"] in old and not c["text"].isspace(): c["cid"], c["text"], c["_was"] = c["text"], "(cid:0)", c["text"]  # cuts and brothers of an old font share its keys
+        runs[p] = _words([c for c in page.chars if c.get("upright", True)], blank); match[p] = _pairs(runs[p], read.get(p, ()))
         for w in runs[p]:
             for c in w:
                 s.claim.setdefault(_key(c), _claim(c))
@@ -210,6 +222,8 @@ def mend(pages, read, look=None):
             t = _clean(r["text"])
             if len(runs[p][i]) < 30 and len(t) <= 5 * len(runs[p][i]) and not r.get("_unsure"): pairs[tuple(map(_key, runs[p][i])), t] += 1
     s.home = _homes(s.claim)
+    for f in s.home:
+        if f in old: s.home[f] = _OLD_NAME.sub("", _family(f))
     odd, seen = Counter(), Counter()  # English letters in the middle of Hindi words are not English letters
     hindi = lambda c: (t := s.claim[_key(c)]) and _HINDI.search(t.replace(I, "ि"))
     for w in (w for ws in runs.values() for w in ws):
@@ -222,7 +236,7 @@ def mend(pages, read, look=None):
     s.learn(dict(pairs.most_common(4000))); done = []
     if look and (rare := _rare(s, runs, match)):
         for (p, i), t in zip(rare, look([(p, (min(c["x0"] for c in w), w[0]["_y"] - w[0]["size"], max(c["x1"] for c in w), w[0]["_y"] + .42 * w[0]["size"])) for p, i in rare for w in [runs[p][i]]])):
-            if DEBUG: print("".join(c["text"] for c in runs[p][i]), "->", t)
+            if DEBUG: print("".join(c.get("_was", c["text"]) for c in runs[p][i]), "->", t)
             if (t := _clean(t)) and (_HINDI.search(t) or not any(_HINDI.search(c["text"]) for c in runs[p][i])): pairs[tuple(map(_key, runs[p][i])), t] += 1; match[p][i] = {"text": t}
         s.learn(dict(pairs.most_common(4000)))
     for p, page in pages.items():
@@ -230,7 +244,7 @@ def mend(pages, read, look=None):
         for i, w in enumerate(runs[p]):
             says = [s.says(_key(c)) for c in w]; r = match[p].get(i); ok = all(b for _, b in says); sure += ok
             if r and not ok:  # shapes we do not know well take their letters from this very word
-                fit = max((f for t in (_drawn(_clean(r["text"]), False), _drawn(_clean(r["text"]), True)) if (f := s.fit([_key(c) for c in w], t))), default=None)
+                fit = max((f for t in _spelled(_clean(r["text"]), s.old) if (f := s.fit([_key(c) for c in w], t))), default=None)
                 if fit: says = [a if a[1] else (b, True) for a, b in zip(says, fit[1])]
             t, ix = settle("".join(a for a, _ in says), [n for n, (a, _) in enumerate(says) for _ in a]); doubt = not all(b for _, b in says) or not ok and r.get("_unsure", False)
             if r and _HINDI.search(r["text"]) and ok: tried += 1; same += t == _clean(r["text"]) or len(set(t) & set(r["text"])) > .7 * len(set(t) | set(r["text"]))
@@ -252,4 +266,7 @@ def mend(pages, read, look=None):
                 n = runs[p][i + 1][0]; gap = n["x0"] - out[-1]["x1"] if out else 0
                 if out and abs(n["_y"] - out[-1]["_y"]) < 1 and (0 < gap or n.get("_word")) and gap < 1.5 * n["size"]: out.append({**out[-1], "text": " ", "x0": min(out[-1]["x1"], n["x0"]), "x1": n["x0"], "_unsure": False})
         page.objects["char"][:] = out + [c for c in page.chars if not c.get("upright", True)]; done.append(p)
+    for p in set(pages) - set(done):
+        for c in pages[p].chars:
+            if "_was" in c: c["text"] = c["_was"]
     return done

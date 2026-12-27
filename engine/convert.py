@@ -73,6 +73,7 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             W, H = float(page.width), float(page.height)
             xs = [(s.x0, s.x1) for b in bs if isinstance(b, layout.Para) for l in b.lines for s in l.segs]
             tb = [b for b in bs if isinstance(b, layout.Table)]
+            if xs: xs += [(b.x0, b.x0 + b.w) for b in bs if isinstance(b, layout.Picture) and not b.floating and b.w > .4 * W]  # a wide picture in the text needs its room
             left = min([a for a, _ in xs] + [W - 20]) if xs else 50
             if tb and not xs: left = (W - min(W - 40, sum(tb[0].widths))) / 2
             right = max([b for _, b in xs] + [left + max((sum(t.widths) for t in tb), default=0)]) if xs or tb else W - 50

@@ -5,7 +5,7 @@ stored text is gibberish. One longest-match pass turns letters into Unicode, the
 signs typed out of spoken order (ि and the reph र्) are moved into place. Every step keeps
 track of which letter each piece came from, so bold or colour that changes in mid-word survives.
 """
-import re
+import re, unicodedata
 
 I, IM, REPH = "\ue001", "\ue003", "\ue002"  # placeholders for "f" (ि), "Ç" (िं) and "Z" (र्) until they are moved
 
@@ -34,10 +34,15 @@ _DVB = '''Ö ा|Û क|\x8d क|Œ क्|Ü ख्|\x8f ख्|Ý ग्|÷ �
 _DVT = '''É ा|E क|C क्|J ख्|M ग्|P घ्|R ङ|S च्|U छ|V ज्|Z झ्|] ट|` ठ|b ड|f ढ|h ण्|i त्|l थ्|n द|v ध्|x न्|{ प्|¡ फ|¤ ब्|¦ भ्|¨ म्|ª य्|¬ ्य|® र|\xad ऱ्|± ल्|³ ळ|´ व्|¶ श्|¹ ष्|º स्|½ ह
 I क्ष्|j त्र्|¸ श्र्|k त्त्|t द्य|u द्व|r द्ध|G क्र|¯ रु|° रू|+ अ|< इ|= उ|B ए|Ê I|Î I|Ë Iं|Ì RI|Ò ी|Ó ीं|Ô ीR|Õ ींR|Ö ु|Ú ू|Þ ृ|ä े|å ें|æ ेR|è ै|ì ॅ|Æ ं|Ç R|Å ्र'''
 
+# Shree-Dev and its copies (ITRFK-Dev7, many fonts without a name): क is H + a tail $, ट is Q + a tail >. Read off the drawn shapes of four files.
+_SHREE = '''A अ|B इ|C उ|D ऊ|F ऋ|E ए|H क|I ख|J ग|K घ|M च|N छ|O ज|P झ|Q ट|R ठ|S ड|T ढ|U ण|V त|W थ|X द|Y ध|Z न|n प|\\ फ|~ ब|^ भ|_ म|‘ म|` य|¶ य|a र|b ल|i ळ|d व|e श|f ष|g स|h ह|j क्ष|ú क्ष|k ज्ञ|l श्र
+Š क्|³ क्|» ख्|½ ग्|¿ घ्|À च्|Á ज्|Ê ण्|Ë त्|Ï थ्|Ü ध्|Ý न्|ß प्|â फ्|ã ब्|å म्|æ य्|ç ्य|è ऱ्|ë ल्|ù ळ्|ì व्|í श्|î ष्|ñ स्|û श्र्|ü श्च्|à प्र|Ì त्र|Ð द्र|ò स्र|ó स्त्र|Î त्त्|º क्त|¸ क्क|ƒ च्च|‚ ज्ज|á प्त|Þ न्न|„ ल्ल|Å ट्ट|Ç ठ्ठ|Ô द्द|Õ द्ध|Ø द्भ|Ú द्य|Û द्व|Ñ दृ|œ श्व
+ï ष्ट|ð ष्ठ|÷ ह्म|ø ह्य|é रु|ê रू|m ा|{ I|p I|[ I|q Iं|r ी|s ी|t ीं|u ीR|w ु|þ ु|y ू|ÿ ू|¥ ृ|o े|| ें|} ेR|¡ ै|¢ ैं|£ ैR|° ॅ|§ ं|¨ ं|ª Rं|± ँ|© R|« ्र|´ ्र|— ्र|² ्|‹ ़|… ः|& ।|" ‘|' ’'''
+
 
 def _dv(table, tails, same, base):
     """-> (the letters of a layout as private codes, what each code says)"""
-    m = {k: v.replace("RI", "र्I").replace("Iं", IM).replace("R", REPH).replace("I", I) for k, v in (x.split(" ", 1) for x in table.replace("\n", "|").split("|"))}
+    m = {k: v.replace("RI", "र्I").replace("Iं", IM).replace("R", REPH).replace("I", I) for k, v in (x.split(" ", 1) for x in re.split(r"\n|(?<! )\|(?! )|(?<=\S)\|(?=\| )", table))}
     m = {**{c: c for c in same + "0123456789"}, **dict.fromkeys(tails, ""), **m}
     return {k: chr(base + i) for i, k in enumerate(m)}, {chr(base + i): v for i, v in enumerate(m.values())}
 
@@ -46,6 +51,7 @@ DVB, _m1 = _dv(_DVB, "üúûýþ", "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqr
 DVT, _m2 = _dv(_DVT, "ùúûüýþòóôõöø÷", ".,:;/()-|", 0xE200)
 MAP.update(_m1); MAP.update(_m2)
 MAP[DVT["|"]] = "प्र्"
+SHREE, _m3 = _dv(_SHREE, "$>Ÿ", ".,:-()/?*!", 0xE400); MAP.update(_m3); MAP.update({SHREE["‹"] + SHREE[a]: b for a, b in (("S", "ड़"), ("T", "ढ़"))}); MAP["\ue328"] = "फ"
 MAP.update({chr(0xE300 + i): "०१२३४५६७८९"[i] for i in range(10)})
 # Walkman-Chanakya905 is Kruti Dev's layout with a few keys of its own, again read off the drawn shapes.
 _WALKMAN = dict(zip("_¹º¶¸¼Ä×/=", [*map(chr, range(0xE320, 0xE328)), "\ue010", "\ue011"])); MAP.update(zip(_WALKMAN.values(), (";", "[", "]", "“", "”", "द्ध", "ङ", "ञ्")))
@@ -109,6 +115,9 @@ _OWN = re.compile(r"dvb?w?[-_ ]?tt[-_ ]?(?:yogesh|surekh)|walkman[-_ ]?chanakya"
 def own_codes(name, letters):
     """For the fonts above: letter -> private code, or None when the file uses a letter nobody has checked. False for all other fonts."""
     n = name.split("+")[-1]
+    if re.search(r"shree[-_ ]?dev|itrfk", n, re.I) or _shree(letters):
+        table = {**SHREE, **({"’": "\ue328"} if re.search("itrfk", n, re.I) else {}), **({str(i): chr(0xE300 + i) for i in range(10)} if re.search("shree|itrfk", n, re.I) else {})}
+        return None if any(t not in table for t in letters if t.strip()) else table
     if not _OWN.search(n): return False
     if n.lower().startswith("w"): return _WALKMAN if all(t in _WALKMAN_OK for t in letters if t.strip()) else None
     table = DVB if re.match("dvb", n, re.I) else DVT
@@ -132,7 +141,7 @@ def to_unicode(s: str) -> str: return convert(s)[0]
 
 
 _SUPPORTED = re.compile(r"kruti\s*-?dev|krutidev|k(?:ruti)?\s*dev\s*0?\d\d|devlys|dev\s*lys|kruti\s*pad", re.I)
-_OTHER_OLD = re.compile(r"asees|anmol\s*lipi|gurbani|chanakya|shusha|shivaji|walkman|dvb|dv[-_ ]?tt|akruti|4c\s*gandhi|aps[-_ ]?dv|bhaskar|naidunia|agra\b|kundli|shree[-_ ]?dev|sdl[-_ ]?dev|yogesh|surekh", re.I)
+_OTHER_OLD = re.compile(r"asees|anmol\s*lipi|gurbani|chanakya|shusha|shivaji|walkman|dvb|dv[-_ ]?tt|akruti|4c\s*gandhi|aps[-_ ]?dv|bhaskar|naidunia|agra\b|kundli|shree[-_ ]?dev|sdl[-_ ]?dev|yogesh|surekh|itrfk|mitra\d|patrika", re.I)
 _ENGLISH = set("the of and to in is for on by with as be or this that are at from it was not an which shall will may no any all has have been under his her their such other date name if can also than more page yes who you your we".split())
 _HINDI_WORDS = set("""जनवरी फरवरी मार्च अप्रैल मई जून जुलाई सितम्बर सितंबर अक्टूबर नवम्बर नवंबर दिसम्बर दिसंबर सोमवार मंगलवार बुधवार गुरुवार शुक्रवार शनिवार रविवार कुल प्रश्न क्या बताने कृपा अध्याय परिचय तालिका परिशिष्ट विधान सभा मंत्री श्री श्रीमती अध्यक्ष
 के की में को से है का पर द्वारा किया एवं कि कर गया विभाग हेतु और लिए तथा दिनांक करने हैं तक एक भी जा राज्य अन्य आवश्यक सेवा रूप जाने संख्या सरकार होने यह गई ही पत्र इस ने
@@ -156,12 +165,23 @@ def _letters_give_it_away(sample, sure=False):
     return len(set(hits)) >= 2 and len(hits) > e * 2 and len(hits) >= len(w) * .08
 
 
+def _shree(letters):
+    """क typed H$ and ट typed Q> give the Shree-Dev keys away whatever the font is called."""
+    t = "".join(letters); n = len(re.findall(r"H[$or]|[QRST]>", t)); return t.count("H$") > 1 and n > .015 * len(t)
+
+
+def _gibberish(t):
+    """Signs in the middle of most words ("n[aM`_yb", "÷Ê⁄UÃËÿ"): the letters of some old font, whatever it is called."""
+    w = [x for x in re.findall(r"\S{3,}", t) if not re.search(r"\(cid:|www|https?:|@\w+\.|[A-Za-z]{2}\.[a-z]{2}", x)]
+    return len(w) > 30 and sum(any(c in "`{}[]^_|~$<>\\@" or c > "\x7f" and unicodedata.category(c)[0] in "SPC" and c not in "\u2013\u2014\u2018\u2019\u201c\u201d\u2022\u2026\xad\xa0₹" for c in x.strip("()[]{}<>|_~.,:;-")) for x in w) > .3 * len(w)
+
+
 def font_kind(name: str, sample: str, sure=False) -> str:
     """legacy (we can fix it) | old_other (old font we do not support yet) | plain"""
     n = name.split("+")[-1]
     if re.search("[\u0900-\u097f]", sample): return "plain"  # already Unicode, whatever the font is called
     if _SUPPORTED.search(n) or _letters_give_it_away(sample, sure): return "legacy"
-    return "old_other" if _OTHER_OLD.search(n) else "plain"
+    return "old_other" if _OTHER_OLD.search(n) or _shree(sample) or _gibberish(sample) else "plain"
 
 
 _COMMON = set("के का की में है को से और ने पर यह कि एक नहीं हैं भी या एवं तथा इस द्वारा लिए किया गया जो तो ही कर हो था थी थे वह गई साथ अपने".split())

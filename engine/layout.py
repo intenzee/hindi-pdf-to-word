@@ -2,9 +2,11 @@
 
 1. ink(): the page's lines, shading and drawings.   2. grids(): real tables from crossing lines.
 3. figures(): drawings and photos kept as pictures. 4. arrange(): text to lines, paragraphs, columns, unruled tables."""
-import re, statistics as st
+import copy, math, re, statistics as st
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from pdfminer.pdfcolor import PDFColorSpace
+from pdfminer.pdftypes import resolve1
 from . import legacy, metrics
 
 
@@ -15,12 +17,50 @@ def _keep_render_mode():
     from pdfminer.pdfdevice import PDFTextDevice as D
     if getattr(A, "_keeps_mode", False): return
     import pdfplumber.page as Q
-    Q.ALL_ATTRS.update(("render_mode", "cid"))
+    Q.ALL_ATTRS.update(("render_mode", "cid", "stretch"))
     string, char = D.render_string, A.render_char
-    def render_string(self, textstate, *a, **k): self._mode = textstate.render; return string(self, textstate, *a, **k)
+    def render_string(self, textstate, *a, **k): self._mode, self._wide = textstate.render, textstate.scaling / 100; return string(self, textstate, *a, **k)
     def render_char(self, *a, **k):
-        adv = char(self, *a, **k); o = self.cur_item._objs[-1]; n, f = k.get("cid", a[5] if len(a) > 5 else None), k.get("font", a[1] if len(a) > 1 else None); o.render_mode, o.cid = getattr(self, "_mode", 0), n if n is None or getattr(f, "is_multibyte", lambda: True)() else -1 - n; return adv  # cid: which shape of the font, whatever letter the file claims (below 0: numbered by letter code)
+        adv = char(self, *a, **k); o = self.cur_item._objs[-1]; o.stretch = getattr(self, "_wide", 1); n, f = k.get("cid", a[5] if len(a) > 5 else None), k.get("font", a[1] if len(a) > 1 else None); o.render_mode, o.cid = getattr(self, "_mode", 0), n if n is None or getattr(f, "is_multibyte", lambda: True)() else -1 - n; return adv  # cid: which shape of the font, whatever letter the file claims (below 0: numbered by letter code)
     D.render_string, A.render_char, A._keeps_mode = render_string, render_char, True
+    from pdfminer.pdfpage import PDFPage
+    start = PDFPage.__init__
+    def begin(self, *a, **k):  # readers show the crop box only; what lies outside it is not part of the page
+        start(self, *a, **k); m, c = self.mediabox, self.cropbox; b = (max(m[0], c[0]), max(m[1], c[1]), min(m[2], c[2]), min(m[3], c[3]))
+        if b[2] - b[0] > 30 and b[3] - b[1] > 30 and max(abs(p - q) for p, q in zip(b, m)) > 1: self.mediabox = self.cropbox = b; self.attrs = {**self.attrs, "MediaBox": list(b), "CropBox": list(b)}
+    PDFPage.__init__ = begin
+
+    from pdfminer.pdfinterp import PDFPageInterpreter as I
+    init, fill, line = I.init_resources, I.do_scn, I.do_SCN
+    def init_resources(self, res):
+        init(self, res)
+        spaces = resolve1((resolve1(res) or {}).get("ColorSpace"))
+        for name, spec in (spaces if isinstance(spaces, dict) else {}).items():
+            try: inks = _inks(resolve1(spec))
+            except Exception: continue  # an odd colour table: the plain reading of the numbers stays
+            if inks: self.csmap[name] = q = copy.copy(self.csmap.get(name) or PDFColorSpace("DeviceN", len(inks[1]) if inks[0] == "mix" else 1)); q.inks = inks
+    def paint(do, space, colour):
+        def go(self):
+            do(self); g = self.graphicstate; inks, v = getattr(getattr(g, space), "inks", None), getattr(g, colour)
+            if inks: v = v if isinstance(v, (tuple, list)) else (v,); setattr(g, colour, tuple(a + (b - a) * v[0] for a, b in zip(*inks[1])) if inks[0] == "tint" else tuple(min(1, sum(q[i] * t for q, t in zip(inks[1], v))) for i in range(4)))
+        return go
+    I.init_resources, I.do_scn, I.do_SCN = init_resources, paint(fill, "ncs", "ncolor"), paint(line, "scs", "scolor")
+
+
+def _inks(spec):
+    """A named ink (Separation) or several (DeviceN): -> ("tint", (colour at 0, colour at full)) or ("mix", CMYK share of each ink)."""
+    kind = getattr(spec[0], "name", "") if isinstance(spec, list) else ""
+    if kind not in ("Separation", "DeviceN"): return None
+    names = [resolve1(n).name for n in (resolve1(spec[1]) if kind == "DeviceN" else [spec[1]])]; cmyk = {n: tuple(int(i == j) for j in range(4)) for i, n in enumerate(("Cyan", "Magenta", "Yellow", "Black"))}
+    if all(n in cmyk for n in names): return "mix", [cmyk[n] for n in names]
+    if len(names) > 1: return None
+    f = resolve1(spec[3]); d = {k: resolve1(v) for k, v in getattr(f, "attrs", f).items()}
+    if d["FunctionType"] == 2: ends = d.get("C0", [0]), d.get("C1", [1])
+    elif d["FunctionType"] == 0 and d["BitsPerSample"] == 8:
+        raw, out = f.get_data(), d.get("Decode") or d["Range"]; n = len(out) // 2; last = (resolve1(d["Size"])[0] - 1) * n
+        ends = [[out[2 * i] + (out[2 * i + 1] - out[2 * i]) * raw[at + i] / 255 for i in range(n)] for at in (0, last)]
+    else: ends = (1,), (0,)  # a programme: more ink is darker
+    return ("tint", ends) if len(ends[0]) in (1, 3, 4) else None
 
 
 _keep_render_mode()
@@ -30,7 +70,7 @@ WHITE = "FFFFFF"
 
 @dataclass
 class Span:
-    text: str; size: float; bold: bool = False; italic: bool = False; underline: bool = False; color: str | None = None; hindi: bool = False; font: str = ""; sup: bool = False; unsure: bool = False; link: str = ""
+    text: str; size: float; bold: bool = False; italic: bool = False; underline: bool = False; color: str | None = None; hindi: bool = False; font: str = ""; sup: bool = False; unsure: bool = False; link: str = ""; track: float = 0  # track: extra space after every letter
 
 
 @dataclass
@@ -77,11 +117,15 @@ class Note(Picture):  # words in the margin beside the text
     blocks: list = field(default_factory=list)
 
 
+_PRESS = [bytes.fromhex(v) for v in "FFFFFF 231F20 FFF101 191A00 ED028C 150000 EE1D23 170000 00AEEF 000424 00A54F 000400 2E3092 000001 363539 000000".split()]  # what the 16 full mixes of cyan, magenta, yellow and black look like in a PDF reader
+
+
 def _color(c):
     try: c = tuple(float(v) for v in (c if isinstance(c, (tuple, list)) else (c,)))
     except (TypeError, ValueError): return None
     if len(c) == 1: c = c * 3
-    if len(c) == 4: c = tuple((1 - v) * (1 - c[3]) for v in c[:3])
+    if len(c) == 4:
+        w = [math.prod(v if n >> (3 - i) & 1 else 1 - v for i, v in enumerate(min(1, max(0, v)) for v in c)) for n in range(16)]; c = tuple(sum(a * p[i] for a, p in zip(w, _PRESS)) / 255 for i in range(3))
     if len(c) != 3 or max(c) < .2: return None
     return "".join("%02X" % round(255 * min(1, max(0, v))) for v in c)
 
@@ -126,7 +170,7 @@ def fonts_of(pages):
             if prev and prev["fontname"] == f and abs(prev["top"] - c["top"]) > c["size"] * .5 and not prev["text"].isspace() and not t.isspace(): text[f].append(" ")
             text[f].append(t); w = (c["x1"] - c["x0"]) / (c["size"] or 1)
             if len(wide[f][t]) < 5: wide[f][t].append(w)
-            if c.get("upright") and "matrix" in c and c["size"] > 1 and c["matrix"][0] * c["matrix"][3] > 0: v = w * c["matrix"][3] / c["matrix"][0]; a, b = ends[f].get(t, (v, v)); ends[f][t] = min(a, v), max(b, v)
+            if c.get("upright") and "matrix" in c and c["size"] > 1 and c["matrix"][0] * c["matrix"][3] > 0: v = w * c["matrix"][3] / c["matrix"][0] / (c.get("stretch") or 1); a, b = ends[f].get(t, (v, v)); ends[f][t] = min(a, v), max(b, v)
             if len(runs[f]) < 4000: runs[f].append((t, c["x0"] / (c["size"] or 1), c["x1"] / (c["size"] or 1), round(c["top"]), c.get("upright", True)))
             prev = c
     k = Fonts(); k.boxes = {f for f, t in text.items() if len({x for x in t if x.strip()}) == 1}  # fonts used for one shape only: a box to tick
@@ -203,7 +247,8 @@ def ink(page):
     for i, c in enumerate(odd):  # an outline drawn as two shapes, one just inside the other, is a box
         q = next((q for q in odd[i + 1:i + 3] if all(abs(c[k] - q[k]) < 3 for k in ("x0", "x1", "top", "bottom"))), None)
         if not q or id(c) in done: continue
-        done |= {id(c), id(q)}; b = tuple((c[k] + q[k]) / 2 for k in ("x0", "top", "x1", "bottom")); col = _color(c.get("non_stroking_color"))
+        done |= {id(c), id(q)}; b = tuple((c[k] + q[k]) / 2 for k in ("x0", "top", "x1", "bottom")); line = next((x for x in (c, q) if x.get("stroke") and not x.get("fill")), None); col = _color(line.get("stroking_color") if line else c.get("non_stroking_color"))
+        if line and (f := q if line is c else c).get("fill") and (tint := _color(f.get("non_stroking_color"))) not in (None, WHITE): k.fills.append((*b, tint))
         if max(b[2] - b[0], b[3] - b[1]) < 26: k.boxes.append(b)
         else:
             for a in ((b[0], b[1], b[2], b[1]), (b[0], b[3], b[2], b[3]), (b[0], b[1], b[0], b[3]), (b[2], b[1], b[2], b[3])): stroke(*a, 1, col)
@@ -261,7 +306,7 @@ def grids(k, W, H):
     if len(tall) >= 2 and len(long) >= 2:
         l, r = min(b[2] for b in tall), max(b[2] for b in tall); t, d = min(b[2] for b in long), max(b[2] for b in long)
         if r - l > .72 * W and d - t > .72 * H and all(any(abs(b[2] - e) < 4 for b in g) for g, e in ((tall, l), (tall, r), (long, t), (long, d))) and min(l, W - r) < .1 * W and min(t, H - d) < .1 * H and not _inside_lines(k, l, r, t, d):
-            frame = (l, t, W - r, H - d, max(b[3] for b in tall))
+            side = [b for b in tall if b[2] < l + 9]; frame = (l, t, W - r, H - d, max(b[3] for b in tall), Counter(b[4] for b in side).most_common(1)[0][0] or "000000", max(b[2] for b in side) - l > 1.4)
             k.v = [b for b in k.v if not (far(b, H) and (b[2] < l + 9 or b[2] > r - 9))]; k.h = [b for b in k.h if not (far(b, W) and (b[2] < t + 9 or b[2] > d - 9))]
     n = len(k.h); up = list(range(n + len(k.v)))
     def find(i):
@@ -334,6 +379,8 @@ def figures(page, k, gs, chars, W, H, kinds={}):
     bare = lambda c: kinds.get(c["fontname"]) == "legacy" and "+" not in c["fontname"]  # an old font missing from the file: a picture would show its bare keys
     ground = lambda over: sum(map(bare, over)) > 2 or _prose(over) > 120  # a panel with writing on it
     held = lambda b: [c for c in chars if b[0] < (c["x0"] + c["x1"]) / 2 < b[2] and b[1] < c["_y"] - c["size"] * .3 < b[3]]
+    imgs += [(c["x0"], c["top"], c["x1"], c["bottom"]) for c in page.rects + page.curves if c.get("fill") and re.search("[A-Za-z]", str(c.get("non_stroking_color") or "")) and min(c["x1"] - c["x0"], c["bottom"] - c["top"]) > 14
+             and 0 <= c["x0"] and c["x1"] <= W and 0 <= c["top"] and c["bottom"] <= H and not held((c["x0"], c["top"], c["x1"], c["bottom"]))]  # a picture laid on as a pattern
     imgs = [b for b in imgs if b[2] - b[0] > 2 and b[3] - b[1] > 2 and not ground(held(b))]
     small = [b for b in k.odd if b[0] < W and b[1] < H and b[2] > 0 and b[3] > 0 and (b[2] - b[0]) * (b[3] - b[1]) < .8 * W * H]
     out = []
@@ -422,6 +469,13 @@ def _seg(run):
     return Seg(min(c["x0"] for c in run), max(c["x1"] for c in run), st.median(c["_y"] for c in run), max(c["size"] for c in run), [], run)
 
 
+def _tracked(run):
+    """L e t t e r s set apart evenly: note the extra space, so that no blanks are typed between them."""
+    gaps = [b["x0"] - a["x1"] for a, b in zip(run, run[1:])]; z = run[0]["size"]
+    if len(gaps) > 7 and (g := st.median(gaps)) > .1 * z and sum(abs(v - g) < .04 * z for v in gaps) > .85 * len(gaps):
+        for c in run: c["_track"] = round(g * 20) / 20
+
+
 def _runs(chars, kinds):
     """Letters in writing order -> stretches with no big gap."""
     seen, runs, cur, ink, blanks, spaces = {}, [], None, None, 0, 0  # ink: last printed letter; blanks: spaces typed since
@@ -444,7 +498,7 @@ def _runs(chars, kinds):
     for r in runs:
         while r and r[-1]["text"].isspace(): r.pop()
         while r and r[0]["text"].isspace(): r.pop(0)
-        if r: segs.append(_seg(r)); segs[-1].near = r[0].get("_near", False)
+        if r: _tracked(r); segs.append(_seg(r)); segs[-1].near = r[0].get("_near", False)
     return segs
 
 
@@ -457,7 +511,7 @@ def _spans(chars, kinds, rules=(), links=()):
     for c in chars:
         leg = kinds.get(c["fontname"]) == "legacy"; t = swaps.get(c["fontname"], {}).get(c["text"], c["text"]) if leg else _sign(c, getattr(kinds, "boxes", ()))
         if t.isspace(): t = " "
-        if prev is not None and c["x0"] - prev["x1"] > c["size"] * .22 and not prev["text"].isspace() and t != " ": items.append((leg, " ", prev))
+        if prev is not None and c["x0"] - prev["x1"] > c["size"] * .22 + c.get("_track", 0) and not prev["text"].isspace() and t != " ": items.append((leg, " ", prev))
         items.append((leg, t, c)); prev = c
     out, i = [], 0
     while i < len(items):
@@ -473,17 +527,17 @@ def _spans(chars, kinds, rules=(), links=()):
         for ch, c in zip(text, at):
             if ch < " " or ch == "\ufffd": continue
             if ch == "\xa0": ch = " "
-            if key is None or not _LETTER.match(ch) and ch != " " and not (out and out[-1][0].endswith("\u094d")): new = _style(c, leg, kinds, rules, links)
+            if key is None or not _LETTER.match(ch) and ch != " " and not (out and out[-1][0].endswith("\u094d")): new = (*_style(c, leg, kinds, rules, links), c.get("_track", 0))
             else: new = key
             if out and out[-1][1] == new: out[-1][0] += ch
             else: out.append([ch, new])
             key = new
         i = j
     spans = []
-    for t, (size, b, i, u, col, face, hindi, unsure, link, sup) in out:
+    for t, (size, b, i, u, col, face, hindi, unsure, link, sup, track) in out:
         if face != "Courier New": t = re.sub(" +", " ", t)
         if spans and spans[-1].text.endswith(" ") and t.startswith(" ") and face != "Courier New": t = t[1:]
-        if t: spans.append(Span(t, size, b, i, u, col, hindi, face, unsure=unsure, link=link, sup=sup))
+        if t: spans.append(Span(t, size, b, i, u, col, hindi, face, unsure=unsure, link=link, sup=sup, track=track))
     for i, s in enumerate(spans):
         if s.sup:  # as big as its neighbour; Word makes it small itself
             s.size = max((q.size for q in spans[max(0, i - 1):i + 2]), default=s.size)

@@ -39,11 +39,11 @@ def _rows_needed(b, width, k100=100):
         for j, g in enumerate(l.segs):
             if j: x = max(x + 4, next((t - b.left for t in b.tabs if t - b.left > x), x + 36)) if i == 0 else x + 36
             for s in g.spans:
-                f = _face(s); size = _size(s) * k100 / 100; gap = metrics.width(" ", f, s.bold) * size
+                f = _face(s); size = _size(s) * k100 / 100; gap = metrics.width(" ", f, s.bold) * size + s.track
                 for k, w in enumerate(s.text.split(" ")):
                     if k: x += gap
                     if not w: continue
-                    e = metrics.width(w, f, s.bold) * size
+                    e = metrics.width(w, f, s.bold) * size + len(w) * s.track
                     if x + e > room and (x > 0 or e > room + 1): n += 1; x = 0
                     x += e
         x += 3
@@ -96,6 +96,7 @@ class Out:
         if x.bold: o.append("<w:b/><w:bCs/>")
         if x.italic: o.append("<w:i/><w:iCs/>")
         if x.color: o.append(f'<w:color w:val="{x.color}"/>')
+        if x.track: o.append(f'<w:spacing w:val="{tw(x.track)}"/>')
         if squeeze: o.append(f'<w:w w:val="{squeeze}"/>')
         if size != s.size: o.append(f'<w:sz w:val="{int(size * 2)}"/><w:szCs w:val="{int(size * 2)}"/>')
         if x.unsure: o.append('<w:highlight w:val="yellow"/>')
@@ -514,14 +515,15 @@ def _columns(c, out):
 def _frame(b):
     """Border round the page: how far each side is from the edge of the paper (Word allows 31 points), and its weight."""
     if not b: return None
-    l, t, r, d, w = b if isinstance(b, tuple) else (20, 20, 20, 20, 1.5); return tuple(min(31, max(0, round(v - w / 2))) for v in (t, l, d, r)), min(48, max(4, round(w * 8)))
+    l, t, r, d, w, *more = b if isinstance(b, tuple) else (20, 20, 20, 20, 1.5); col, twice = more or ("auto", False)
+    return tuple(min(31, max(0, round(v - w / 2))) for v in (t, l, d, r)), min(48, max(4, round(w * 8))), col, "double" if twice else "single"
 
 
 def _sect(s, kind, start, rids):
     cols = '<w:cols w:space="720"/>'
     if s.get("cols"):
         xs = s["cols"].xs; one = "".join(f'<w:col w:w="{tw(b - a)}" w:space="{tw(xs[i + 1][0] - b) if i + 1 < len(xs) else 0}"/>' for i, (a, b) in enumerate(xs)); cols = f'<w:cols w:num="{len(xs)}" w:space="360" w:equalWidth="0">{one}</w:cols>'
-    edge = "".join(f'<w:{e} w:val="single" w:sz="{s["border"][1]}" w:space="{v}" w:color="auto"/>' for e, v in zip(_SIDES, s["border"][0])) if s["border"] else ""
+    edge = "".join(f'<w:{e} w:val="{s["border"][3]}" w:sz="{s["border"][1]}" w:space="{v}" w:color="{s["border"][2]}"/>' for e, v in zip(_SIDES, s["border"][0])) if s["border"] else ""
     land = ' w:orient="landscape"' if s["W"] > s["H"] else ""
     return (f'<w:sectPr>{rids}<w:type w:val="{kind}"/><w:pgSz w:w="{tw(s["W"])}" w:h="{tw(s["H"])}"{land}/><w:pgMar w:top="{tw(s["top"])}" w:right="{tw(s["W"] - s["R"])}" w:bottom="{tw(s["H"] - s["floor"])}" w:left="{tw(s["L"])}" w:header="{tw(s["hy"])}" w:footer="{tw(s["fy"])}" w:gutter="0"/>'
             + (f'<w:pgBorders w:offsetFrom="page">{edge}</w:pgBorders>' if s["border"] else "") + (f'<w:pgNumType w:start="{start}"/>' if start is not None else "") + cols + "</w:sectPr>")
