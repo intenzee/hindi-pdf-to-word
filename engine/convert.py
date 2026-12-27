@@ -45,10 +45,10 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             a, b = (set(re.findall("[\u0900-\u0963]{2,}", t)) for t in (" ".join(c["text"] for c in words), text))
             if sure > 70 and len(a) > 30 and len(a & b) / len(a) < .7: hurt += [p for p, _ in odd]
         picture = set(scans); shrink = lambda p: max(img[p - 1].get_size()) / 842 if p in picture and max(img[p - 1].get_size()) > 1200 else 1
-        bad = sorted(scans + old + hurt); seen = {}; whole = []  # whole: artwork shown as it is, its words not typed
+        bad = sorted(scans + old + hurt); seen, turns = {}, {}; whole = []  # whole: artwork shown as it is, its words not typed
         if bad and ocr.ready():
             def shoot(p):  # 300 dots an inch; phone apps save pages metres wide, which are read as A4
-                big = max(img[p - 1].get_size()); k = 3508 / big if p in scans and big > 1200 else 300 / 72 if big < 1100 else 2; return p, img[p - 1].render(scale=k).to_pil(), k * shrink(p)
+                big = max(img[p - 1].get_size()); k = 3508 / big if p in scans and big > 1200 else 300 / 72 if big < 1100 else 2; pic = img[p - 1].render(scale=k).to_pil(); turns[p] = scan.turned(pic) if p in scans else 0; return p, pic.rotate(turns[p], expand=True) if turns[p] else pic, k * shrink(p)
             shots = [shoot(p) for p in bad[:OCR_PAGES]]
             with ThreadPoolExecutor(int(os.getenv("OCR_THREADS", "2"))) as pool: got = list(pool.map(lambda s: (s[0], *(scan.read(s[1], s[2]) if s[0] in scans else (None, *ocr.read(s[1], s[2])))), shots))
             for p, made, words, sure in got:
@@ -73,6 +73,7 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             got = seen.get(i + 1); ready = got if got and not isinstance(got[0], dict) else None
             bs, border = (ready, False) if ready else layout.page_blocks(page, kinds, None if got and scan.covered(page) > .6 else render, got)
             W, H = (v / shrink(i + 1) for v in img[i].get_size()) if ready else (float(page.width), float(page.height))  # scans: the size that is shown, turned and cropped
+            if ready and turns.get(i + 1, 0) % 180: W, H = H, W
             xs = [(s.x0, s.x1) for b in bs if isinstance(b, layout.Para) for l in b.lines for s in l.segs]
             tb = [b for b in bs if isinstance(b, layout.Table)]
             left = min([a for a, _ in xs] + [W - 20] + [t.x0 for t in tb if ready]) if xs or tb and ready else 50

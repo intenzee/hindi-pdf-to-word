@@ -27,6 +27,27 @@ def _comps(mask): n, _, s, _ = cv2.connectedComponentsWithStats(mask.astype(np.u
 def _grow(mask, w, h=None): return cv2.dilate(mask.astype(np.uint8), np.ones((max(1, int(h or w)), max(1, int(w))), np.uint8)) > 0
 
 
+def turned(image):
+    """Quarter turns (anticlockwise, in degrees) that put a sideways or upside-down page upright"""
+    g = np.asarray(image.convert("L")); f = 1600 / max(g.shape); g = cv2.resize(g, None, fx=f, fy=f, interpolation=cv2.INTER_AREA); g = np.minimum(255, g / np.maximum(60, cv2.blur(cv2.dilate(g, np.ones((25, 25), np.uint8)), (25, 25))) * 255).astype(np.uint8)
+    ink = (g < 150).astype(np.float32); ink = ink[40:-40, 40:-40]; rows, cols = (float((np.diff(ink.sum(i)) ** 2).mean()) / ink.shape[i] for i in (1, 0))
+    box = g[g.shape[0] // 5:g.shape[0] * 11 // 20, g.shape[1] // 5:g.shape[1] * 11 // 20] if cols > 1.6 * rows else g[g.shape[0] // 8:g.shape[0] // 2]
+    def reads(t): r = ocr.words(np.ascontiguousarray(np.rot90(box, t // 90)), 1600 / 842, 6); return sum(w[5] * len(w[0]) for w in r if w[5] > 60 and len(w[0]) > 2 and not re.search(r"\d", w[0]))
+    if cols > 1.6 * rows: return max((90, 270), key=reads)
+    return 0 if _upright(g) else max((0, 180), key=reads)
+
+
+def _upright(g):
+    """Hindi letters hang from a bar, so ink is densest near the top of each line; upside down it is near the bottom"""
+    p = (g < 150).sum(1).astype(float); p = np.convolve(p, np.ones(3) / 3, "same"); on = p > .15 * np.percentile(p, 98); up = down = 0; i = 0
+    while i < len(p):
+        j = i
+        while j < len(p) and on[j]: j += 1
+        if 10 < j - i < 60: top = int(np.argmax(p[i:j])) < (j - i) / 2; up += top; down += not top
+        i = j + 1
+    return up >= 1.2 * down or up + down < 4
+
+
 def _round(m):
     """A disc: solid in the middle, nothing in the four corners of its box"""
     h, w = m.shape; a, b = max(1, h // 8), max(1, w // 8)
@@ -46,6 +67,8 @@ def _clean(image, k):
     if abs(t) >= .25 and sharp(t) > 1.05 * sharp(0): a = turn(a, float(t), (255,) * 3, a.shape[:2]); ink = a.min(2) < 150
     a = _flatten(a, k); ink = a.min(2) < 150
     H, W = ink.shape; _, lab, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
+    dust = stats[:, 4] < .5 * k * k
+    if dust.sum() > 1500: a[_grow(dust[lab], 3) & ~_grow((~dust)[lab] & ink, 3)] = 255  # a photocopy full of specks
     for i, (x, y, w, h, n) in enumerate(stats[1:], 1):
         edge = (x <= 2 or x + w >= W - 2) and w < .1 * W or (y <= 2 or y + h >= H - 2) and h < .08 * H; side = min(x, y, W - x - w, H - y - h) < .13 * W
         hole = side and 7 * k < w < 28 * k and .6 < w / h < 1.6 and n > .62 * w * h and ink[max(0, y - int(6 * k)):y + h + int(6 * k), max(0, x - int(6 * k)):x + w + int(6 * k)].sum() < 1.15 * n and _round(lab[y:y + h, x:x + w] == i) and np.ptp(a[y + h // 2, x + w // 2].astype(int)) < 60
@@ -163,7 +186,9 @@ def _dots(text, k):
     small = np.zeros(text.shape, np.uint8); n, lab, s, _ = cv2.connectedComponentsWithStats((text < 170).astype(np.uint8), connectivity=8)
     ok = (s[:, 2] < 2.6 * k) & (s[:, 3] < 2.6 * k) & (s[:, 4] > .15 * k * k); ok[0] = False; small[ok[lab]] = 1; out = []
     for x, y, w, h, _ in _comps(cv2.morphologyEx(small, cv2.MORPH_CLOSE, np.ones((1, int(2.5 * k) * 2 + 1), np.uint8))):
-        if w > 18 * k and h < 4.5 * k and len(_comps(small[y:y + h, x:x + w])) >= max(6, w / k / 6): text[y:y + h, x:x + w][small[y:y + h, x:x + w] > 0] = 255; out.append((x / k, (y + h) / k, w / k))
+        if w < 18 * k or h > 4.5 * k: continue
+        d = _comps(small[y:y + h, x:x + w]); at = np.sort(d[:, 0] + d[:, 2] / 2); step = np.diff(at)
+        if len(d) >= max(6, w / k / 6) and step.std() < .45 * step.mean() and (d[:, 1] + d[:, 3] / 2).std() < .5 * k: text[y:y + h, x:x + w][small[y:y + h, x:x + w] > 0] = 255; out.append((x / k, (y + h) / k, w / k))
     return out
 
 
