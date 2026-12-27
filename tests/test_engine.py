@@ -49,9 +49,19 @@ def test_bad_files():
 
 @pytest.mark.skipif(not ocr.ready(), reason="Tesseract or its Hindi model is missing")
 @pytest.mark.parametrize("name,has", [("court.pdf", "प्रतिवादी-रोशन सिंह को नोटिस पर अपना जवाब दाखिल करने का"), ("odd.pdf", "चुनौती")])
-def test_reads_from_picture(name, has):
+def test_wrong_letters_put_right(name, has):  # the shapes are exact, only their letters are lost: learned from the picture, places and sizes kept
     r, d = _doc(name); t = "\n".join(p.text for p in d.paragraphs) + "".join(c.text for x in d.tables for w in x.rows for c in w.cells)
-    assert r.read_pages == [1] and has in t and "प्रसतवादाी" not in t
+    assert not r.read_pages and has in t and "प्रसतवादाी" not in t
+
+
+def test_shapes_learn_their_letters():
+    from engine import glyphs
+    f = "F"; code = {"क": 1, "ा": 2, "म": 3, "न": 4, "ि": 5, "र": 6, "1": 7}; s = glyphs._Shapes()
+    claim = {1: "क", 2: "प", 3: None, 4: "न", 5: "त", 6: "र", 7: "1"}  # the file's own claims: some lost, some false
+    s.claim = {(f, n): t for n, t in claim.items()}; s.home = glyphs._homes(s.claim)
+    words = ["काम", "नाम", "मकान", "नमक", "किनारा", "कमरा", "निकाम", "मान", "काका", "नाना1", "मिरा"]
+    s.learn({(tuple((f, code[c.replace(glyphs.I, "ि")]) for c in glyphs._drawn(w, False)), w): 1 for w in words})
+    assert {c: s.says((f, n))[0].replace(glyphs.I, "ि") for c, n in code.items()} == {c: c for c in code}
 
 @pytest.mark.skipif(not ocr.ready(), reason="Tesseract or its Hindi model is missing")
 def test_keeps_every_date():

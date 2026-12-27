@@ -86,16 +86,21 @@ def convert(s: str):
     s = re.sub("\ue012(?=[A-Za-z;])", "'", s)  # before a letter it is half of श, not a closing quote
     s = re.sub("(?<=[A-Za-z~+])„(?=[A-Za-z<])", "–", s)
     t, ix = _splice(s, list(range(len(s))), _KEYS, lambda m: [(MAP[m[0]], [min(m.start() + i, m.end() - 1) for i in range(len(MAP[m[0]]))])])
+    t, ix = settle(t, ix); t = list(t)
+    for i, ch in enumerate(t):
+        if ch == "ः" and not (i + 1 < len(t) and "\u0904" <= t[i + 1] <= "\u0939") and not _VISARGA.search("".join(t[max(0, i - 14):i])): t[i] = ":"
+    return "".join(t), ix
+
+
+def settle(t, ix):
+    """Letters in the order they are drawn -> the order they are spoken. ix follows each letter's origin."""
     t, ix = _splice(t, ix, _HALF_LEG, lambda m: [(m[1], ix[m.start(1):m.end(1)])])
     for rx in _SWAPS: t, ix = _splice(t, ix, rx, lambda m: [(m[2], ix[m.start(2):m.end(2)]), (m[1], ix[m.start(1):m.end(1)])])
     t, ix = _splice(t, ix, re.compile(f"[{I}{IM}{REPH}]"), lambda m: [({I: "ि", IM: "िं", REPH: "र्"}[m[0]], [ix[m.start()]] * (1 if m[0] == I else 2))])
     t, ix = _splice(t, ix, _TWICE, lambda m: [(m[1], [ix[m.start()]])])
     t, ix = _splice(t, ix, _HALF_LEG, lambda m: [(m[1], ix[m.start(1):m.end(1)])])
     for a, b in _FIX: t, ix = _splice(t, ix, re.compile(a), lambda m: [(b, ix[m.start():m.start() + len(b)])])
-    t = list(t)
-    for i, ch in enumerate(t):
-        if ch == "ः" and not (i + 1 < len(t) and "\u0904" <= t[i + 1] <= "\u0939") and not _VISARGA.search("".join(t[max(0, i - 14):i])): t[i] = ":"
-    return "".join(t), ix
+    return t, ix
 
 
 _OWN = re.compile(r"dvb?w?[-_ ]?tt[-_ ]?(?:yogesh|surekh)|walkman[-_ ]?chanakya", re.I)

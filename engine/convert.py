@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 import pdfplumber, pypdfium2 as pdfium
 from pdfminer.pdfdocument import PDFPasswordIncorrect
 from concurrent.futures import ThreadPoolExecutor
-from . import layout, legacy, ocr, word
+from . import glyphs, layout, legacy, ocr, word
 
 OCR_PAGES = int(os.getenv("OCR_PAGES", "10"))  # reading a picture takes seconds, so cap it per file
 
@@ -48,6 +48,9 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
         if bad and ocr.ready():
             shots = [(p, img[p - 1].render(scale=300 / 72 if max(img[p - 1].get_size()) < 1100 else 2).to_pil(), 300 / 72 if max(img[p - 1].get_size()) < 1100 else 2) for p in bad[:OCR_PAGES]]
             with ThreadPoolExecutor(int(os.getenv("OCR_THREADS", "2"))) as pool: got = list(pool.map(lambda s: (s[0], *ocr.read(s[1], s[2])), shots))
+            big = lambda p: any((m["x1"] - m["x0"]) * (m["bottom"] - m["top"]) > .6 * pdf.pages[p - 1].width * pdf.pages[p - 1].height for m in pdf.pages[p - 1].images)
+            mended = glyphs.mend({p: pdf.pages[p - 1] for p in hurt if not big(p)}, {p: words for p, words, sure in got if sure >= 55}, lambda places: glyphs.second_look(places, dict((p, (im, k)) for p, im, k in shots).get, ocr.read))  # typed pages: only the letters are wrong
+            if mended: hurt = [p for p in hurt if p not in mended]; got = [g for g in got if g[0] not in mended]; kinds = layout.fonts_of(pdf.pages)
             for p, words, sure in got:
                 if sum(c["text"] != " " for c in words) >= 8 and sure >= 55:
                     if p in hurt + old: layout.baselines(pdf.pages[p - 1]); ocr.borrow_style(words, pdf.pages[p - 1].chars)

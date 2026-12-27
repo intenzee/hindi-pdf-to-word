@@ -15,11 +15,11 @@ def _keep_render_mode():
     from pdfminer.pdfdevice import PDFTextDevice as D
     if getattr(A, "_keeps_mode", False): return
     import pdfplumber.page as Q
-    Q.ALL_ATTRS.add("render_mode")
+    Q.ALL_ATTRS.update(("render_mode", "cid"))
     string, char = D.render_string, A.render_char
     def render_string(self, textstate, *a, **k): self._mode = textstate.render; return string(self, textstate, *a, **k)
     def render_char(self, *a, **k):
-        adv = char(self, *a, **k); self.cur_item._objs[-1].render_mode = getattr(self, "_mode", 0); return adv
+        adv = char(self, *a, **k); o = self.cur_item._objs[-1]; n, f = k.get("cid", a[5] if len(a) > 5 else None), k.get("font", a[1] if len(a) > 1 else None); o.render_mode, o.cid = getattr(self, "_mode", 0), n if n is None or getattr(f, "is_multibyte", lambda: True)() else -1 - n; return adv  # cid: which shape of the font, whatever letter the file claims (below 0: numbered by letter code)
     D.render_string, A.render_char, A._keeps_mode = render_string, render_char, True
 
 
@@ -436,6 +436,7 @@ def _runs(chars, kinds):
         wide = not space and ink is not None and blanks and c["x0"] - ink["x1"] > (2.2 if blanks >= 3 else 3.2) * c["size"] and "courier" not in c["fontname"].lower()  # a column made with the space bar
         if space: blanks += 1
         else: ink, blanks = c, 0
+        if cur and c["x1"] - c["x0"] < .05 * c["size"] and "\u0900" < c["text"][0] < "\u0964" and abs(cur[-1]["_y"] - y) < c["size"] * .6: c["_y"] = y = cur[-1]["_y"]  # a sign set a little lower belongs to its letter
         if cur and not wide and abs(cur[-1]["_y"] - y) < c["size"] * .18 and -c["size"] * 1.6 < c["x0"] - cur[-1]["x1"] < c["size"] * (1.5 if cur[-1]["text"].isspace() else 1.0): cur.append(c)
         else: cur = [c]; runs.append(cur); c["_near"] = spaces == 1 or not spaces and wide
         spaces = spaces + 1 if space else 0
@@ -869,7 +870,7 @@ def arrange(segs, objs, box, ctx, depth=0, sides=None):
     left, right = sides or ((box[0] + 3, box[2] - 3) if depth == 1 else (min(s.x0 for s in segs), max(s.x1 for s in segs)))
     if not sides and depth != 1:
         ends = sorted(s.x1 for s in segs); full = len(ends) > 5 and right - left > .55 * (box[2] - box[0])
-        if full: right = next((r for r in reversed(ends) if sum(abs(r - q) < 4 for q in ends) >= 3), right)
+        if full: right = next((r for r in reversed(ends) if sum(abs(r - q) < 4 for q in ends) >= max(3, .2 * len(ends))), right)
         near = 12 if full else 9999; tb = [o for o in objs if isinstance(o, Table)]; left, right = min([left] + [o.x0 for o in tb if o.x0 > left - near]), max([right] + [o.x1 for o in tb if o.x1 < right + near])
         if not full and right - left < .6 * (box[2] - box[0]):  # a page with a few words: give them the usual margins
             m = min(left, box[2] - right, 72); left, right = m, box[2] - m
