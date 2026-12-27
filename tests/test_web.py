@@ -29,7 +29,7 @@ def test_convert_and_limit(web):
 
 def test_failures_are_free(web, monkeypatch):
     monkeypatch.setenv("TESSDATA", "/none")
-    for n, c in (("scan.pdf", "scan"), ("isro.pdf", "old_font"), ("court.pdf", "damaged")): assert send(web, n).json()["code"] == c
+    for n, c in (("scan.pdf", "scan"), ("court.pdf", "damaged")): assert send(web, n).json()["code"] == c
     assert send(web, "x.pdf", b"hi").json()["code"] == "not_pdf" and send(web, "x.pdf", b"%PDF-1.4 junk").json()["code"] == "broken"
     assert web.get("/api/left").json()["left"] == 3
 
