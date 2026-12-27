@@ -28,7 +28,8 @@ def _clean(image, k):
     paper = cv2.GaussianBlur(cv2.medianBlur(cv2.dilate(small, np.ones((5, 5), np.uint8)), 21), (0, 0), 5)
     paper = np.maximum(cv2.resize(paper, a.shape[1::-1]), 90)
     a = np.minimum(255, a.astype(np.float32) / paper * 255).astype(np.uint8); ink = a.min(2) < 150
-    s = cv2.resize(ink.astype(np.float32), None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA); h, w = s.shape
+    loose = ink & ~_grow(cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_OPEN, np.ones((int(7 * k),) * 2, np.uint8)), 5 * k)  # tilt is judged on text, not on banners
+    s = cv2.resize(loose.astype(np.float32), None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA); h, w = s.shape
     turn = lambda q, t, bg, c: cv2.warpAffine(q, cv2.getRotationMatrix2D((c[1] / 2, c[0] / 2), t, 1), c[::-1], borderValue=bg)
     sharp = lambda t: float((np.diff(turn(s, t, 0, (h, w)).sum(1)) ** 2).sum()); t = max(np.arange(-4, 4.1, .25), key=sharp)
     if abs(t) >= .25 and sharp(t) > 1.05 * sharp(0): a = turn(a, float(t), (255,) * 3, a.shape[:2]); ink = a.min(2) < 150
@@ -46,7 +47,12 @@ def _panels(a, k):
     for x, y, w, h, n in _comps(solid):
         if w < 14 * k or h < 8 * k or n < .3 * w * h: continue
         z = a[y:y + h, x:x + w].astype(int); on = solid[y:y + h, x:x + w] > 0; tone = np.median(z[on], 0); far = np.abs(z - tone).max(2)
-        if (far[on] < 45).mean() > .6: g[y:y + h, x:x + w][on] = (255 - np.minimum(255, far * 1.4))[on].astype(np.uint8); bands.append((x, y, x + w, y + h, tone))
+        steps = [0] + [i for i in range(2, h - 2) if np.abs(tones[i + 1] - tones[i - 2]).max() > 60 and np.abs(tones[i + 1] - tones[i]).max() > 20] + [h] if h > 16 * k and w > 60 * k and len(tones := [np.median(z[i][on[i]], 0) if on[i].any() else tone for i in range(h)]) else [0, h]
+        strips = [(p, q) for p, q in zip(steps, steps[1:]) if q - p > 7 * k]
+        if len(strips) > 1 and all((np.abs(z[p:q] - np.median(z[p:q][on[p:q]], 0)).max(2)[on[p:q]] < 45).mean() > .6 for p, q in strips if on[p:q].any()):
+            for p, q in strips:
+                t = np.median(z[p:q][on[p:q]], 0); f = np.abs(z[p:q] - t).max(2); g[y + p:y + q, x:x + w][on[p:q]] = (255 - np.minimum(255, f * 1.4))[on[p:q]].astype(np.uint8); bands.append((x, y + p, x + w, y + q, t))
+        elif (far[on] < 45).mean() > .6: g[y:y + h, x:x + w][on] = (255 - np.minimum(255, far * 1.4))[on].astype(np.uint8); bands.append((x, y, x + w, y + h, tone))
         elif min(w, h) > 22 * k: photos.append((x, y, x + w, y + h))
     return g, bands, photos
 
@@ -70,7 +76,8 @@ def _tables(hs, vs, shape, k):
     out = []
     for X, Y, W, H, _ in _comps(m):
         inn = lambda q: [b for b in q if X <= b[0] < X + W and Y <= b[1] < Y + H]
-        h, v = inn(hs), inn(vs)
+        h, v = inn(hs), inn(vs); near = lambda x, y: any(q[0] - 4 * k <= x <= q[0] + q[2] + 4 * k and abs(q[1] - y) < 5 * k for q in h)
+        v = [b for b in v if near(b[0], b[1]) + near(b[0], b[1] + b[3]) + (b[3] > 60 * k) >= 2]  # a wall runs from line to line; letter stems do not
         if len(h) < 2 or len(v) < 2 or W < 60 * k or H < 14 * k: continue
         def axis(q):
             o = []
@@ -114,6 +121,25 @@ def _sane(ws, tall, sure=25):
     return [w for w in ws if w[6] in solid and w[5] >= sure and not (w[4] > 1.9 * tall and w[5] < 75) and (re.search(r"\w|[\u0900-\u097f]", w[0]) or w[5] >= 60)]
 
 
+def _second(ws, text, k):
+    """English is read first to keep digits, so short Hindi can come out as "Ho" or "FOE": read those lines again in Hindi only.
+    Words with digits are never replaced."""
+    latin = lambda t: bool(re.search("[A-Za-z]", t)); odd = lambda w: not re.search(r"[0-9\u0966-\u096f]", w[0]) and (latin(w[0]) and (w[5] < 90 or len(w[0]) < 4) or w[5] < 60)
+    rows = {}
+    for w in ws: rows.setdefault(w[6], []).append(w)
+    hindi = lambda r: any(re.search("[\u0900-\u097f]{2}", w[0]) for w in r); ask = [r for r in rows.values() if hindi(r) and any(map(odd, r))]
+    if not ask: return ws
+    m = np.full(text.shape, 255, np.uint8)
+    for r in ask: b = slice(max(0, int((min(w[2] for w in r) - 2) * k)), int((max(w[2] + w[4] for w in r) + 2) * k)), slice(max(0, int((min(w[1] for w in r) - 3) * k)), int((max(w[1] + w[3] for w in r) + 3) * k)); m[b] = text[b]
+    new = ocr.words(m, k, 6, "hin"); out = []; names = {id(w) for r in ask for w in r}
+    for w in ws:
+        if id(w) in names and odd(w):
+            hit = [n for n in new if abs(n[1] - w[1]) < 3 and abs(n[1] + n[3] - w[1] - w[3]) < 3 and min(n[2] + n[4], w[2] + w[4]) - max(n[2], w[2]) > .5 * w[4]]
+            if hit and re.search("[\u0900-\u097f]", hit[0][0]) and not re.search(r"[0-9]", hit[0][0]) and hit[0][5] > max(60, w[5] - (25 if latin(w[0]) else 0)): w = (hit[0][0], *w[1:5], hit[0][5], w[6])
+        out.append(w)
+    return out
+
+
 def _strike(left, ws, k):
     for w in ws: left[max(0, int((w[2] - 3) * k)):int((w[2] + w[4] + 3) * k), max(0, int((w[1] - 3) * k)):int((w[1] + w[3] + 3) * k)] = False
 
@@ -122,8 +148,11 @@ def read(image, k):
     """image: PIL picture at k pixels per point -> (blocks, words, confidence)"""
     a = _clean(image, k); text, bands, photos = _panels(a, k); ink = text < 150
     hs, vs = _lines(ink, k)
-    for x0, y0, x1, y1, _ in bands: hs += [(x0, y0, x1 - x0, 1), (x0, y1 - 1, x1 - x0, 1)] if x1 - x0 > 60 * k else []  # a coloured row has edges too
-    tabs = _tables(hs, vs, ink.shape, k); drawn = np.zeros(ink.shape, bool)
+    tabs = _tables(hs, vs, ink.shape, k)
+    rowed = [b for b in bands if b[2] - b[0] > 60 * k and any(t.bbox[0] * k - 9 <= b[0] and b[2] <= t.bbox[2] * k + 9 and t.bbox[1] * k - 60 < b[1] < t.bbox[3] * k for t in tabs)]
+    for x0, y0, x1, y1, _ in rowed: hs += [(x0, y0, x1 - x0, 1), (x0, y1 - 1, x1 - x0, 1)]  # a coloured row has edges too
+    if rowed: tabs = _tables(hs, vs, ink.shape, k)
+    drawn = np.zeros(ink.shape, bool)
     intable = lambda b: any(t.bbox[0] * k < (b[0] + b[2]) / 2 < t.bbox[2] * k and t.bbox[1] * k < (b[1] + b[3]) / 2 < t.bbox[3] * k for t in tabs)
     photos += [b[:4] for b in bands if not intable(b) and (b[2] - b[0]) * (b[3] - b[1]) < .5 * ink.size]; bands = [b for b in bands if intable(b)]
     marks = [(x0 - 2 * k, y0 - 2 * k, x1 + 2 * k, y1 + 2 * k) for x0, y0, x1, y1 in photos if not any(o != (x0, y0, x1, y1) and o[0] <= x0 and o[1] <= y0 and o[2] >= x1 and o[3] >= y1 for o in photos)]
@@ -142,7 +171,7 @@ def read(image, k):
     if not ws: return [], [], 0
     tall = st.median(w[4] for w in ws if len(w[0]) > 1 or len(ws) < 9) if any(len(w[0]) > 1 for w in ws) else 12
     ws = _sane(ws, tall)
-    left = ink & ~drawn & ~_grow(tint, 5)
+    ws = _second(ws, text, k); left = ink & ~drawn & ~_grow(tint, 5)
     _strike(left, ws, k); lost = sum(n for *_, n in _comps(left) if n > 1.5 * k * k)
     if lost > .04 * ink.sum():  # the first look skipped some print: read just what is left
         more = _sane(ocr.words(np.where(_grow(left, 3), text, 255).astype(np.uint8), k, 11), tall, 60); ws += [(*w[:6], ("more", *w[6])) for w in more]; _strike(left, more, k)
