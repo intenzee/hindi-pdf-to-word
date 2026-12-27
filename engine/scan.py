@@ -30,11 +30,11 @@ def _grow(mask, w, h=None): return cv2.dilate(mask.astype(np.uint8), np.ones((ma
 def turned(image):
     """Quarter turns (anticlockwise, in degrees) that put a sideways or upside-down page upright"""
     g = np.asarray(image.convert("L")); f = 1600 / max(g.shape); g = cv2.resize(g, None, fx=f, fy=f, interpolation=cv2.INTER_AREA); g = np.minimum(255, g / np.maximum(60, cv2.blur(cv2.dilate(g, np.ones((25, 25), np.uint8)), (25, 25))) * 255).astype(np.uint8)
-    ink = (g < 150).astype(np.float32); ink = ink[40:-40, 40:-40]; rows, cols = (float((np.diff(ink.sum(i)) ** 2).mean()) / ink.shape[i] for i in (1, 0))
-    box = g[g.shape[0] // 5:g.shape[0] * 11 // 20, g.shape[1] // 5:g.shape[1] * 11 // 20] if cols > 1.6 * rows else g[g.shape[0] // 8:g.shape[0] // 2]
+    u = (g < 150).astype(np.uint8); rule = cv2.morphologyEx(u, cv2.MORPH_OPEN, np.ones((1, 60), np.uint8)) | cv2.morphologyEx(u, cv2.MORPH_OPEN, np.ones((60, 1), np.uint8)); ink = (u & ~_grow(rule, 3)).astype(np.float32); ink = ink[40:-40, 40:-40]; rows, cols = (float((np.diff(ink.sum(i)) ** 2).mean()) / ink.shape[i] for i in (1, 0))
+    box = g[g.shape[0] // 5:g.shape[0] * 11 // 20, g.shape[1] // 5:g.shape[1] * 11 // 20] if cols > rows else g[g.shape[0] // 8:g.shape[0] // 2]
     def reads(t): r = ocr.words(np.ascontiguousarray(np.rot90(box, t // 90)), 1600 / 842, 6); return sum(w[5] * len(w[0]) for w in r if w[5] > 60 and len(w[0]) > 2 and not re.search(r"\d", w[0]))
-    if cols > 1.6 * rows: return max((90, 270), key=reads)
-    return 0 if _upright(g) else max((0, 180), key=reads)
+    if cols > rows: got = {t: reads(t) for t in (0, 90, 270)}; best = max(got, key=got.get); return best if got[best] > 1.6 * got[0] else 0  # turn only on clear proof
+    return 0 if _upright(g) or reads(180) < 1.6 * reads(0) else 180
 
 
 def _upright(g):
