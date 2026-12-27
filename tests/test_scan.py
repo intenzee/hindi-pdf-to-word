@@ -150,3 +150,18 @@ def test_line_with_equal_space_in_its_cell_is_centred():
     from engine import scan_blocks as B
     one = lambda x0, x1: B.blocks([layout.Seg(x0, x1, 20, 12, [layout.Span("63000", 12)])], [], (0, 0, 100, 30), 1)[0].align
     assert one(12, 88) == "center" and one(5, 95) == "left" and one(5, 60) == "left"
+
+
+@needs_reader
+def test_typed_heading_over_a_pasted_scan_is_read():
+    import pypdfium2 as pdfium
+    page = pdfium.PdfDocument((HERE / "scan_strips.pdf").read_bytes())[0].render(scale=3).to_pil().convert("RGB"); w, h = page.size
+    b = io.BytesIO(); page.crop((0, 0, w, int(h * .62))).save(b, "JPEG", quality=92)
+    head = "Office of the Registrar, Lucknow"; art = io.BytesIO(b.getvalue()); im = Image.open(art)
+    stream = f"q 560 0 0 {560 * im.height / im.width:.0f} 18 60 cm /I Do Q BT /F 14 Tf 60 800 Td ({head}) Tj ET".encode(); objs = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>", b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>/XObject<</I 6 0 R>>>>>>",
+        b"<</Length %d>>\nstream\n%s\nendstream" % (len(stream), stream), b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>", b"<</Type/XObject/Subtype/Image/Width %d/Height %d/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length %d>>\nstream\n%s\nendstream" % (im.width, im.height, len(b.getvalue()), b.getvalue())]
+    out, at = b"%PDF-1.4\n", []
+    for n, o in enumerate(objs, 1): at.append(len(out)); out += b"%d 0 obj\n" % n + o + b"\nendobj\n"
+    x = len(out); out += b"xref\n0 7\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % v for v in at) + b"trailer<</Size 7/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % x
+    r = convert(out); text = "\n".join(p.text for p in Document(io.BytesIO(r.docx)).paragraphs)
+    assert r.read_pages == [1] and "Registrar" in text and "मूल्यांकन" in text and "28.05.2013" in text

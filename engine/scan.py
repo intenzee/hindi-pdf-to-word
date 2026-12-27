@@ -474,52 +474,6 @@ def _strike(left, ws, k):
 def _cells_of(t): return [(i, c, sum(t.widths[j:j + c[1]]) - 7.5) for i, r in enumerate(t.rows) for j, c in enumerate(r) if c and c[0]]
 
 
-def _rows(t, p, f):
-    """Height each row will really take in Word once its text has wrapped"""
-    h = [v * p for v in t.heights]
-    for i, c, room in _cells_of(t):
-        need = 1.5 + sum(b.pitch * min(1, p + .06) * f * max(len(b.lines) if f == 1 else 1, int(np.ceil(1.08 * f * sum(_wide(l.text) * l.size for l in b.lines) / max(8, room)))) for b in c[0]); span = h[i:i + c[2]]
-        if need > sum(span): h[min(i + c[2], len(h)) - 1] += need - sum(span)
-    return h
-
-
-def _wrap(t, p, f):
-    """Height of side by side columns, with the lines their text will gain in Word"""
-    more = [sum(b.pitch * p * f * max(0, int(np.ceil(1.08 * f * sum(_wide(l.text) * l.size for l in b.lines) / max(30, room - b.left))) - len(b.lines)) for b in c[0]) for _, c, room in _cells_of(t)]
-    return (t.bottom - t.y) * p + max(more, default=0)
-
-
-def _fit(bs, H, right):
-    """Leave room for lines that wrap in Word, so one page stays one page: take it from the blank gaps, then the line spacing, then the type"""
-    if not bs: return
-    para = lambda b: isinstance(b, layout.Para); end = lambda b: b.y + b.pitch * (len(b.lines) - .8) if para(b) else b.bottom; start = lambda b: b.y - b.pitch * .8 if para(b) else b.y
-    gaps = [max(0, start(b) - end(a)) for a, b in zip(bs, bs[1:])]; top = max(14, start(bs[0])); size = [b.lines[0].size if para(b) else 0 for b in bs]
-    def lines(b, f):
-        room = max(60, right - min(l.x0 for l in b.lines)); last = b.lines[0].segs[-1]; tabbed = len(b.lines[0].segs) > 1
-        if tabbed and len(b.lines) == 1: return 1 + (last.x0 + 1.06 * f * _wide("".join(s.text for s in last.spans)) * last.size > right + 20)
-        return max(len(b.lines) if f == 1 else 1, int(np.ceil(1.05 * f * sum(_wide(l.text) * l.size for l in b.lines) / room)))
-    plans = [(1, 1, 1), (.75, 1, 1), (.5, 1, 1), (.5, .95, 1), (.35, .92, 1), (.3, .9, .96), (.2, .88, .92), (.15, .86, .88), (.1, .82, .84), (.1, .75, .78), (.1, .7, .7)]
-    def high(g, p, f): return [max(1.1 * z * f, b.pitch * p) * lines(b, f) if para(b) else sum(_rows(b, p, f)) + (.6 if len(b.heights) < 30 else 1) * len(b.heights) + 2 if b.heights else _wrap(b, p, f) for b, z in zip(bs, size)]
-    g, p, f = next((q for q in plans if top + sum(high(*q)) + sum(v * q[0] if v > 3 else v for v in gaps) < H - 44), plans[-1]); y = top
-    for b, z, gap in zip(bs, size, [0] + [v * g if v > 3 else v for v in gaps]):
-        y += gap
-        if para(b):
-            b.pitch = max(1.1 * z * f, b.pitch * p); b.y = y + .8 * b.pitch; y = end(b)
-            if f < 1:
-                for s in [s for l in b.lines for v in l.segs for s in v.spans]: s.size *= f
-        else:
-            b.heights = _rows(b, p, f) if b.heights else b.heights; was = b.y; b.bottom = y + (sum(b.heights) if b.heights else _wrap(b, p, f)); b.y = y; y = b.bottom
-            for i, c, _ in _cells_of(b):
-                for q in c[0]:
-                    q.pitch *= min(1, p + .06) * f
-                    for s in [s for l in q.lines for v in l.segs for s in v.spans] if f < 1 else []: s.size *= f
-                if not b.heights:  # columns side by side keep the gaps between their paragraphs
-                    for q in c[0]: q.y = b.y + (q.y - was) * p
-                    continue
-                at = b.y + sum(b.heights[:i]) + max(0, (sum(b.heights[i:i + c[2]]) - sum(q.pitch * len(q.lines) for q in c[0])) / 2)  # lines of a cell stay together
-                for q in c[0]: q.y = at + .8 * q.pitch; at += q.pitch * len(q.lines)
-
-
 def _gutter(rows):
     """x of a narrow empty strip that many printed lines share: two columns of text"""
     spans = [sorted((w[1], w[1] + w[3]) for w in r) for r in rows if r]; good = {}
@@ -660,7 +614,7 @@ def read(image, k):
     long = [fit(r) for r in rows.values() if len(r) > 4]; high = lambda w: w[4] * (1 if re.search("[\u0900-\u097f]", w[0]) else 1.3); usual_high = st.median(high(w) for w in ws)  # figures are shorter than Hindi letters of the same size
     body = max(6, min(30, round(2 * min(1.35 * usual_high, max(.95 * usual_high, st.median(long) if len(long) > 2 else 1.1 * usual_high))) / 2)); segs = []
     flat = [b for b in hs if not any(t.bbox[0] - 3 <= b[0] / k and (b[0] + b[2]) / k <= t.bbox[2] + 3 and t.bbox[1] - 3 <= b[1] / k <= t.bbox[3] + 3 for t in tabs)]
-    H, W = ink.shape; lo, hi = min(w[1] for w in ws), edge([max(w[1] + w[3] for w in r) for r in rows.values()])
+    H, W = ink.shape; lo, hi = min(w[1] for w in ws), edge([max(w[1] + w[3] for w in r) for (home, _), r in rows.items() if home < 0] or [max(w[1] + w[3] for w in r) for r in rows.values()])
     gut = _gutter([r for (home, _), r in rows.items() if home < 0])
     if gut:  # a dash or bullet of the right column caught by the last word of the left one
         for n, r in rows.items():
@@ -706,5 +660,5 @@ def read(image, k):
         up = [p for p in ps if -2 < y - (p.y + p.pitch * (len(p.lines) - 1)) < 22]; dn = [p for p in ps if 0 < p.y - y < 30]
         if up and not up[-1].rule: up[-1].rule = "bottom"
         elif dn and not dn[0].rule: dn[0].rule = "top"
-    out.sort(key=lambda b: b.y); _fit(out, H / k, edge([s.x1 for s in segs]))
+    out.sort(key=lambda b: b.y)
     return [p for p in shots[:20] + [_photo(a, m, k, own) for m in marks[:20]] if p] + out, ws, 0 if blurred else st.mean(w[5] for w in ws)
