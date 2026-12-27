@@ -311,7 +311,7 @@ def figures(page, k, gs, chars, W, H):
     for group, near in ((imgs, 1.5), (small, 7)):
         for b, n in _clumps(group, near, W, H):
             w, h = b[2] - b[0], b[3] - b[1]
-            if w < 12 or h < 9 or w * h < 200: continue
+            if w < 12 or h < (5 if group is imgs else 9) or w * h < (60 if group is imgs else 200): continue
             if group is small and (n < 3 or min(w, h) < 14): continue
             out.append((b, group is imgs))
     done = []
@@ -563,7 +563,8 @@ def _paras(lines, left, right, ctx, depth=0):
             single = len(l.segs) == 1 and (len(p.segs) == 1 or marked)
             text0 = p.segs[1].x0 if marked else p.x0
             shift = l.x0 - (cur[1].x0 if len(cur) > 1 else text0); same = abs(shift) < l.size * .5 or len(cur) == 1 and (-90 < l.x0 - p.x0 < 60 and (l.x0 < p.x0 + 2 or _MARK.match(p.text) or abs(shift) < 60))
-            code = p.text.endswith("___") or p.segs[0].spans[0].font == "Courier New" and not depth and p.x1 < right - 40
+            figures = depth and not re.search(r"[^\W\d_]", p.text + l.text)  # numbers under each other in a cell are not one sentence
+            code = figures or p.text.endswith("___") or p.segs[0].spans[0].font == "Courier New" and not depth and p.x1 < right - 40
             restyled = _all_bold(p) != _all_bold(l) and not l.segs[0].spans[0].bold == p.segs[-1].spans[-1].bold and p.x1 < right - l.size
             both = centred(p) and centred(l) and (p.x1 - p.x0 < .9 * width or l.x1 - l.x0 > p.x1 - p.x0 + 4)
             if not (full and long and single and same and near and not code and not both and not restyled and (abs(_main_size(l) - size) < max(1.1, .12 * size) or _sizes(l) & _sizes(p)) and not _MARK.match(l.text)): flush()
@@ -814,11 +815,13 @@ def arrange(segs, objs, box, ctx, depth=0, sides=None):
         near = 12 if full else 9999; tb = [o for o in objs if isinstance(o, Table)]; left, right = min([left] + [o.x0 for o in tb if o.x0 > left - near]), max([right] + [o.x1 for o in tb if o.x1 < right + near])
         if not full and right - left < .6 * (box[2] - box[0]):  # a page with a few words: give them the usual margins
             m = min(left, box[2] - right, 72); left, right = m, box[2] - m
-    out, rest = [], list(segs)
+    out, rest = [], list(segs); pics = [o for o in objs if isinstance(o, Picture)] if depth != 1 else []
+    for o in pics:  # pictures standing side by side keep their places on the page
+        o.floating = o.floating or any(q is not o and min(o.bottom, q.bottom) - max(o.y, q.y) > 3 for q in pics)
     for o in sorted(objs, key=lambda o: o.y):
         above = [s for s in rest if s.y - s.size * .3 < o.y]; beside = [s for s in rest if o.y <= s.y - s.size * .3 <= o.bottom]; gone = {id(s) for s in above + beside}; rest = [s for s in rest if id(s) not in gone]
         out += _text(above, left, right, ctx, depth)
-        if beside and isinstance(o, Picture): o.floating = depth != 1; out += [o] + _text(beside, left, right, ctx, depth); continue
+        if beside and isinstance(o, Picture): o.floating = o.floating or depth != 1; out += [o] + _text(beside, left, right, ctx, depth); continue
         if beside:  # text next to a table: hold both side by side
             a, b = [s for s in beside if s.x1 <= o.x0 + 4], [s for s in beside if s.x1 > o.x0 + 4]; cells, widths, x = [], [], min([s.x0 for s in a] + [o.x0]) - 3; start = x
             if a: widths.append(o.x0 - x); cells.append((_text(a, x + 3, o.x0 - 3, ctx, 1), 1, 1, None)); x = o.x0
@@ -927,7 +930,7 @@ def page_blocks(page, kinds, render=None, chars=None):
                     tint[f[4]] += w * h
                     if tint[f[4]] > .5 * area: shade = f[4]
             tilt = [t for t in turned if inside((t["x0"] + t["x1"]) / 2, (t["top"] + t["bottom"]) / 2, b)]; more = dict(edges=edges)
-            if tilt and not got: got, more["turn"] = _sideways(tilt, kinds, ctx), "btLr" if tilt[0]["matrix"][1] > 0 else "tbRl"; words = True
+            if tilt and not got: got, more["turn"] = _sideways(tilt, kinds, ctx, b), "btLr" if tilt[0]["matrix"][1] > 0 else "tbRl"; words = True
             if shade == WHITE: shade = None
             grid[r][a] = (got, cs, rs, shade, more)
         if nr * nc == 1:
@@ -965,12 +968,12 @@ def _tick(g):
     s = g.bottom - g.y; y = g.bottom - s * .1; return Para([Line([Seg(g.x0, g.x1, y, s, [Span("☐", max(8, round(s)), font="Segoe UI Symbol")])], y)], y=y, pitch=s, left=0, base=g.x0, edge=g.x1)
 
 
-def _sideways(chars, kinds, ctx):
+def _sideways(chars, kinds, ctx, cell):
     """Text turned a quarter: read it along its own direction."""
     up = chars[0]["matrix"][1] > 0; out = []
     for c in chars:
-        x0, x1, y = (-c["bottom"], -c["top"], c["x1"]) if up else (c["top"], c["bottom"], -c["x0"]); out.append({**c, "x0": x0, "x1": x1, "_y": y, "matrix": None})
-    ls = _write(_lines(_runs(out, kinds)), Area(kinds, [], [], [])); return [Para([l], align="center", y=l.y, pitch=l.size * 1.2, base=l.x0, edge=l.x1) for l in ls]
+        z = c["x1"] - c["x0"]; x0, x1, y = (-c["bottom"], -c["top"], c["x1"] - .22 * z) if up else (c["top"], c["bottom"], -c["x0"] - .22 * z); out.append({**c, "x0": x0, "x1": x1, "_y": y, "size": z, "matrix": None})
+    ls = _write(_lines(_runs(out, kinds)), Area(kinds, [], [], [])); return [Para([l], align="center", y=l.y, pitch=l.size * 1.2, base=-cell[3] if up else cell[1], edge=-cell[1] if up else cell[3]) for l in ls]
 
 
 def _page_rules(out, free, frame, W):

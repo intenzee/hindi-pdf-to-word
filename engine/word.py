@@ -52,7 +52,11 @@ def _rows_needed(b, width, k100=100):
 
 def _plan(b, width):
     """Pick the paragraph's line height, and squeeze it a little if it would need more lines than the original had."""
-    ss = _spans(b); nat = max(map(_tall, ss)); b.squeeze = 0; n = _rows_needed(b, width); had = len(b.lines)
+    ss = _spans(b); nat = max(map(_tall, ss)); b.squeeze = 0
+    if b.left > 0 and not b.first and all(len(l.segs) == 1 for l in b.lines):  # an indent never makes a short line wrap
+        long = max(sum(metrics.width(s.text, _face(s), s.bold) * _size(s) for s in l.segs[0].spans) for l in b.lines)
+        if long < width: b.left = min(b.left, width - long - .5)
+    n = _rows_needed(b, width); had = len(b.lines)
     if n > had:
         for k in (99, 98, 97, 96, 95):
             if _rows_needed(b, width, k) <= had: b.squeeze = k; n = had; break
@@ -170,6 +174,7 @@ def _height(b, width, slack=0):
             if not cell: continue
             bs, cs, rs = cell[:3]; y0 = b.y + sum(b.heights[:i]) + i * .5 if b.heights else None
             h = _stack(bs, sum(b.w[j:j + cs]) - 2 * _cell_pad(b, cell, j), y0)
+            if len(cell) > 4 and cell[4].get("turn"): h = 0  # its lines run upwards
             had = sum(b.heights[i:i + rs]) - .6 if b.heights else 0
             if had and had < h < had * 1.2 + 3: _shrink(bs, h - had - 2); h = max(had, _sum(bs) if all(isinstance(q, Para) for q in bs) else h)
             if rs == 1: rows[i] = max(rows[i], h)
@@ -189,7 +194,7 @@ def _cell_pad(b, cell, j):
     """Words that nearly touch the lines need a cell with less space inside."""
     x0 = b.x0 + sum(b.widths[:j]); x1 = x0 + sum(b.widths[j:j + cell[1]]); ls = [l for p in cell[0] if isinstance(p, Para) for l in p.lines]
     word = max((metrics.width(w, _face(s), s.bold) * _size(s) for l in ls for g in l.segs for s in g.spans for w in s.text.split()), default=0)
-    return b.pad if not ls else max(0, min(b.pad, (x1 - x0 - word) / 2 - 1.2)) if not b.borders else max(0, min([b.pad, (x1 - x0 - word) / 2 - 1.2] + [min(l.x0 - x0, x1 - l.x1) - .8 for l in ls]))
+    return b.pad if not ls else max(0, min(b.pad, (x1 - x0 - 1.03 * word) / 2 - 1.2)) if not b.borders else max(0, min([b.pad, (x1 - x0 - 1.03 * word) / 2 - 1.2] + [min(l.x0 - x0, x1 - l.x1) - .8 for l in ls]))
 
 
 def _stack(bs, width, top=None):
@@ -258,14 +263,14 @@ def _table(b, out, left):
             cell = row[j] if j < len(row) else None
             if cell is None:
                 if j in over and over[j][0] > 0:
-                    n, cs, tcb, shd = over[j]; over[j][0] -= 1; cells.append(f'<w:tc><w:tcPr><w:tcW w:w="{tw(sum(b.w[j:j + cs]))}" w:type="dxa"/>{f"<w:gridSpan w:val=%s/>" % chr(34).join(("", str(cs), "")) if cs > 1 else ""}<w:vMerge/>{tcb}{shd}</w:tcPr><w:p/></w:tc>'); j += cs; continue
+                    n, cs, tcb, shd = over[j]; over[j][0] -= 1; cells.append(f'<w:tc><w:tcPr><w:tcW w:w="{tw(sum(b.w[j:j + cs]))}" w:type="dxa"/>{f"<w:gridSpan w:val=%s/>" % chr(34).join(("", str(cs), "")) if cs > 1 else ""}<w:vMerge/>{tcb}{shd}</w:tcPr>{_thin().xml()}</w:tc>'); j += cs; continue
                 cell = ([], 1, 1, None)
             bs, cs, rs, shade = cell[:4]; more = cell[4] if len(cell) > 4 else {}; w = sum(b.w[j:j + cs]); edges = more.get("edges"); tcb = shd = ""
             if edges and any(e != base for e in edges): tcb = "<w:tcBorders>" + "".join(_edge(e, s) for e, s in zip(edges, _SIDES)) + "</w:tcBorders>"
             if shade: shd = f'<w:shd w:val="clear" w:color="auto" w:fill="{shade}"/>'
             h = sum(b.tall[i:i + rs]); va = _stand(bs, h, b.y + sum(b.heights[:i]) + i * .5 if b.heights else None, sum(b.heights[i:i + rs]) if b.heights else 0) if not more.get("turn") else "center"
             if va != "top" and bs: bs[0].before = 0
-            pad = _cell_pad(b, cell, j); a = xs[j] + pad; parts = _emit(bs, out, a, xs[j + cs] - pad, True) or [P()]
+            pad = _cell_pad(b, cell, j); a = xs[j] + pad; parts = _emit(bs, out, *((bs[0].base, bs[0].edge) if more.get("turn") and bs else (a, xs[j + cs] - pad)), True) or [_thin()]
             mar = f'<w:tcMar><w:left w:w="{tw(pad)}" w:type="dxa"/><w:right w:w="{tw(pad)}" w:type="dxa"/></w:tcMar>' if pad < b.pad - .3 else ""
             if isinstance(parts[-1], str): parts.append(_thin())
             cells.append(f'<w:tc><w:tcPr><w:tcW w:w="{tw(w)}" w:type="dxa"/>' + (f'<w:gridSpan w:val="{cs}"/>' if cs > 1 else "") + ('<w:vMerge w:val="restart"/>' if rs > 1 else "") + tcb + shd + mar + (f'<w:textDirection w:val="{more["turn"]}"/>' if more.get("turn") else "") + (f'<w:vAlign w:val="{va}"/>' if va != "top" else "") + f"</w:tcPr>{_join(parts)}</w:tc>")

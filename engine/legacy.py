@@ -36,7 +36,7 @@ _SWAPS = [re.compile(p) for p in (
     f"({_CL}[\u093e-\u094c\u0901\u0902\u0945{I}{IM}]*\u094d?)({REPH})",       # and र् after it
     "([\u0901\u0902])([\u093e-\u094c])",  # dot typed before the vowel sign
     "([\u093e-\u094c\u0901\u0902]+)(\u093c)", "([\u0941-\u0948])(\u094d\u0930)")]
-_FIX = [("आॅ", "ऑ"), ("ाॅ", "ॉ"), ("ॉॅ", "ॉ"), ("अो", "ओ"), ("अौ", "औ"), ("अा", "आ"), ("ाे", "ो"), ("ाै", "ौ"), ("एे", "ऐ"), ("इर्", "ई"), ("र््र", "र्र"), ("ेा", "ो"), ("ैा", "ौ"), ("ाा", "ा"), ("ॅा", "ॉ"), ("ोे", "ो"), ("ौै", "ौ"), ("[ेै]ै|ैे", "ै")]
+_FIX = [("आॅ", "ऑ"), ("ाॅ", "ॉ"), ("ॉॅ", "ॉ"), ("अो", "ओ"), ("अौ", "औ"), ("अा", "आ"), ("ाे", "ो"), ("ाै", "ौ"), ("एे", "ऐ"), ("इर्", "ई"), ("र््र", "र्र"), ("ेा", "ो"), ("ैा", "ौ"), ("ाा", "ा"), ("ॅा", "ॉ"), ("ोे", "ो"), ("ौै", "ौ"), ("[ेै]ै|ैे", "ै"), ("‘‘", "“"), ("’’", "”")]
 _HALF_LEG = re.compile("(?<=[\u0915-\u0939])\u094d([\u0941-\u0948\u0901\u0902]*)\u093e")  # a half letter + its upright, with a sign typed in between
 _TWICE = re.compile("([\u0901\u0902\u0941-\u094d\u093c])\\1+")
 # ":" and visarga share a key. Mid-word it is visarga; at a word's end only in words like these.
@@ -87,7 +87,7 @@ def to_unicode(s: str) -> str: return convert(s)[0]
 
 
 _SUPPORTED = re.compile(r"kruti\s*-?dev|krutidev|k(?:ruti)?\s*dev\s*0?\d\d|devlys|dev\s*lys|kruti\s*pad", re.I)
-_OTHER_OLD = re.compile(r"chanakya|shusha|shivaji|walkman|dvb|dv[-_ ]?tt|akruti|4c\s*gandhi|aps[-_ ]?dv|bhaskar|naidunia|agra\b|kundli|shree[-_ ]?dev|sdl[-_ ]?dev|yogesh|surekh", re.I)
+_OTHER_OLD = re.compile(r"asees|anmol\s*lipi|gurbani|chanakya|shusha|shivaji|walkman|dvb|dv[-_ ]?tt|akruti|4c\s*gandhi|aps[-_ ]?dv|bhaskar|naidunia|agra\b|kundli|shree[-_ ]?dev|sdl[-_ ]?dev|yogesh|surekh", re.I)
 _ENGLISH = set("the of and to in is for on by with as be or this that are at from it was not an which shall will may no any all has have been under his her their such other date name if can also than more page yes who you your we".split())
 _HINDI_WORDS = set("""जनवरी फरवरी मार्च अप्रैल मई जून जुलाई सितम्बर सितंबर अक्टूबर नवम्बर नवंबर दिसम्बर दिसंबर सोमवार मंगलवार बुधवार गुरुवार शुक्रवार शनिवार रविवार कुल प्रश्न क्या बताने कृपा अध्याय परिचय तालिका परिशिष्ट विधान सभा मंत्री श्री श्रीमती अध्यक्ष
 के की में को से है का पर द्वारा किया एवं कि कर गया विभाग हेतु और लिए तथा दिनांक करने हैं तक एक भी जा राज्य अन्य आवश्यक सेवा रूप जाने संख्या सरकार होने यह गई ही पत्र इस ने
