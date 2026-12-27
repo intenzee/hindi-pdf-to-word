@@ -3,6 +3,7 @@ from fastapi import FastAPI, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.formparsers import MultiPartParser
 from engine.legacy import to_unicode
 from .content import PAGES, UI, LEGAL
 from .quota import FREE, Quota
@@ -11,6 +12,7 @@ HERE = pathlib.Path(__file__).parent
 NAME = os.getenv("SITE_NAME", "ShuddhPDF"); SITE = os.getenv("SITE_URL", "http://localhost:8000").rstrip("/")
 MAX_MB, MAX_PAGES, WAIT = int(os.getenv("MAX_MB", "15")), int(os.getenv("MAX_PAGES", "50")), int(os.getenv("CONVERT_SECONDS", "150"))
 HOPS = int(os.getenv("PROXY_HOPS", "0"))  # how many trusted proxies sit in front of the app
+MultiPartParser.spool_max_size = (MAX_MB + 2) * 1024 * 1024  # uploads stay in memory, as the privacy page promises
 LIVE = SITE.startswith("https://"); SECRET = os.getenv("SECRET_KEY") or ""
 if LIVE and len(SECRET) < 16: raise RuntimeError("Set SECRET_KEY (16+ characters) before going live")
 quota = Quota(os.getenv("QUOTA_DB", ":memory:"), SECRET or secrets.token_hex(16)); busy = asyncio.Semaphore(int(os.getenv("WORKERS", "2"))); waiting = 0
@@ -22,7 +24,10 @@ CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 's
 
 @app.middleware("http")
 async def headers(request, call_next):
-    r = await call_next(request); h = r.headers
+    size = request.headers.get("content-length", "")
+    if request.method == "POST" and (not size.isdigit() or int(size) > (MAX_MB + 1) * 1024 * 1024): r = JSONResponse({"code": "too_big"}, 413)  # refuse before reading it
+    else: r = await call_next(request)
+    h = r.headers
     h["X-Content-Type-Options"] = "nosniff"; h["Referrer-Policy"] = "strict-origin-when-cross-origin"; h["Content-Security-Policy"] = CSP
     if LIVE: h["Strict-Transport-Security"] = "max-age=31536000"
     if request.url.path.startswith("/static/"): h["Cache-Control"] = "public, max-age=31536000, immutable" if request.query_params.get("v") else "public, max-age=3600"

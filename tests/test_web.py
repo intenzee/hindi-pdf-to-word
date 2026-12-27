@@ -42,3 +42,9 @@ def test_text(web):
     assert web.post("/api/text", content=json.dumps({"text": "ea=ky;\nvr%"})).json()["text"] == "मंत्रालय\nअतः"
     assert web.post("/api/text", content="[]").status_code == 400
 def test_other_sites_blocked(web): assert web.post("/api/convert", files={"file": ("a.pdf", b"%PDF")}, headers={"sec-fetch-site": "cross-site"}).status_code == 403
+
+def test_big_uploads_refused_and_never_on_disk(web, monkeypatch):
+    import tempfile
+    monkeypatch.setattr(tempfile.SpooledTemporaryFile, "rollover", lambda self: pytest.fail("upload was written to disk"))
+    assert send(web, "x.pdf", b"%PDF-1.4 " + b"0" * 9_000_000).json()["code"] in ("broken", "failed")
+    assert send(web, "x.pdf", b"0" * 17_000_000).status_code == 413
