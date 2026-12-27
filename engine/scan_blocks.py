@@ -54,12 +54,12 @@ def _lines(segs):
 _MARK = re.compile(r"^\s*(?:\(?(?:\d{1,3}|[ivxIVX]{1,5}|[a-zA-Z]|[\u0905-\u0939])[.)\]](?!\d)|\d{1,2}(?:\.\d{1,2}){1,3}\.?\s|[•●▪■➢✓*·-]\s|नोट|टिप्पणी)")
 
 
-def _paras(lines, left, right):
+def _paras(lines, left, right, cell=False):
     out = []; gaps = [b.y - a.y for a, b in zip(lines, lines[1:]) if 0 < b.y - a.y < 3 * a.size]
     usual = st.median(gaps) if gaps else 0
     cur, last = [], None
     def flush():
-        if cur: out.append(_shape(list(cur), left, right, usual)); cur.clear()
+        if cur: out.append(_shape(list(cur), left, right, usual, cell)); cur.clear()
     for l in lines:
         if cur:
             p = cur[-1]; gap = l.y - p.y
@@ -77,13 +77,14 @@ def _paras(lines, left, right):
     return out
 
 
-def _shape(ls, left, right, usual):
+def _shape(ls, left, right, usual, cell=False):
     a, z = ls[0], ls[-1]; size = a.size; width = right - left
     p = Para(ls, y=a.y); p.pitch = (z.y - a.y) / (len(ls) - 1) if len(ls) > 1 else min(usual or size * 1.25, size * 1.6)
     p.pitch = max(p.pitch, 1.15 * max(s.size for s in a.segs[0].spans))
     L, R = a.x0 - left, right - a.x1
     if len(ls) == 1:
-        if len(a.segs) == 1 and L > size * 1.5 and abs(L - R) < max(size, .05 * width): p.align = "center"
+        if cell and len(a.segs) == 1 and min(L, R) > size * .25 and abs(L - R) < max(size * .4, .03 * width): p.align = "center"  # the same space on both sides
+        elif len(a.segs) == 1 and L > size * 1.5 and abs(L - R) < max(size, .05 * width): p.align = "center"
         elif len(a.segs) == 1 and R < size and L > .3 * width: p.align = "right"
         else: p.left = max(0, L)
     else:
@@ -124,7 +125,7 @@ def blocks(segs, rules, box, depth=0, edges=None):
     elif len(rights) > 5:  # ignore a stray mark in the margin
         right = max(r for r in rights if sum(abs(r - q) < 6 for q in rights) >= 2) if any(sum(abs(r - q) < 6 for q in rights) >= 2 for r in rights) else right
     g = None if depth else _gutter(lines, left, right)
-    if not g: return _paras(lines, left, right)
+    if not g: return _paras(lines, left, right, bool(depth))
     out, band = [], []
     def flush():
         if not band: return

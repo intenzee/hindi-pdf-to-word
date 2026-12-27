@@ -144,3 +144,9 @@ def test_old_figures_and_latin_scraps_are_marked():
     ws = row(100, ("(9)", 95), ("नियम", 95), ("२५", 95)) + row(130, ("(२)", 95), ("के", 95), ("१०", 95)) + row(160, ("Bel", 80), ("Tad", 70), ("अधीन", 95), ("भूमि", 95), ("का", 95)) + row(190, *[("मूल्य", 95)] * 8) + row(220, *[("दर", 95)] * 8)
     got = scan._second(ws, page, 2, [w for w in ws if w[0] not in ("(9)", "Bel", "Tad")]); sure = {w[0]: w[5] for w in got}
     assert sure["(9)"] < 60 and sure["Bel"] < 35 and sure["Tad"] < 35 and sure["(२)"] > 60  # 9 for १ is the classic slip
+
+
+def test_line_with_equal_space_in_its_cell_is_centred():
+    from engine import scan_blocks as B
+    one = lambda x0, x1: B.blocks([layout.Seg(x0, x1, 20, 12, [layout.Span("63000", 12)])], [], (0, 0, 100, 30), 1)[0].align
+    assert one(12, 88) == "center" and one(5, 95) == "left" and one(5, 60) == "left"
