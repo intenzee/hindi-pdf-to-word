@@ -427,10 +427,14 @@ def _spans(chars, kinds, rules=(), links=()):
             key = new
         i = j
     spans = []
-    for t, (size, b, i, u, col, face, hindi, unsure, link) in out:
+    for t, (size, b, i, u, col, face, hindi, unsure, link, sup) in out:
         if face != "Courier New": t = re.sub(" +", " ", t)
         if spans and spans[-1].text.endswith(" ") and t.startswith(" ") and face != "Courier New": t = t[1:]
-        if t: spans.append(Span(t, size, b, i, u, col, hindi, face, unsure=unsure, link=link))
+        if t: spans.append(Span(t, size, b, i, u, col, hindi, face, unsure=unsure, link=link, sup=sup))
+    for i, s in enumerate(spans):
+        if s.sup:  # as big as its neighbour; Word makes it small itself
+            s.size = max((q.size for q in spans[max(0, i - 1):i + 2]), default=s.size)
+            if not i and len(spans) > 1 and not s.text.endswith(" "): s.text += " "
     return spans
 
 
@@ -441,7 +445,7 @@ def _style(c, leg, kinds, rules, links):
     bold = getattr(kinds, "bold", {}).get(fn, _bold(fn)) or c.get("_bold", False) or c.get("render_mode") == 2; it = "italic" in fn.lower() or "oblique" in fn.lower() or bool(m) and m[3] > 0 and abs(m[1]) < .01 * m[3] and .12 < m[2] / m[3] < .6
     face = getattr(kinds, "face", {}).get(fn, "Times New Roman"); hindi = leg or face == "Nirmala UI" or bool(re.search("[\u0900-\u097f]", c["text"]))
     k = getattr(kinds, "scale", {}).get(fn, LEGACY_SCALE if leg else 1); col = c["_white"] if "_white" in c else _color(c.get("non_stroking_color"))
-    c["_s"] = (max(4, round(s * k * 2) / 2), bold, it, und, None if col == WHITE and "_white" not in c else col, "Nirmala UI" if hindi else face, hindi, c.get("_unsure", False), next((u for u, a, t, b, d in links if a <= mid <= b and t - 1 <= y - s * .3 <= d + 1), ""))
+    c["_s"] = (max(4, round(s * k * 2) / 2), bold, it, und, None if col == WHITE and "_white" not in c else col, "Nirmala UI" if hindi else face, hindi, c.get("_unsure", False), next((u for u, a, t, b, d in links if a <= mid <= b and t - 1 <= y - s * .3 <= d + 1), ""), "_sup" in c)
     return c["_s"]
 
 
@@ -453,7 +457,7 @@ def _raise(segs):
             if h is s or id(h) in gone or h.size < s.size * 1.3 or not .08 < (h.y - s.y) / h.size < .7: continue
             at_end, before = abs(s.x0 - h.x1) < h.size * .5, -h.size * .5 < h.x0 - s.x1 < 24 and h.x1 - h.x0 > 30
             if not (at_end or before): continue
-            for c in s.chars: c["_sup"] = h.size
+            for c in s.chars: c["_sup"] = True
             h.chars = h.chars + s.chars if at_end else s.chars + h.chars; h.x0, h.x1 = min(h.x0, s.x0), max(h.x1, s.x1); gone.add(id(s)); break
     return [s for s in segs if id(s) not in gone]
 
@@ -467,7 +471,7 @@ def _blanks(segs, rules, box):
         if any(s.x0 < x1 - 3 and s.x1 > x0 + 3 and -1 < y - s.y < s.size * .45 for s in segs): continue
         near = [s for s in segs if abs(y - s.y) < s.size * .5]
         size, y = (near[0].size * (.8 if near[0].size > 12 else 1), near[0].y) if near else (11, y - 1); n = max(3, int((x1 - x0) / (size * .5)))
-        out.append(_seg([dict(text="_" * n, x0=x0, x1=x1, _y=y, size=size, fontname="blank", _s=(max(6, round(size * 2) / 2), False, False, False, None, "Times New Roman", False, False, ""))]))
+        out.append(_seg([dict(text="_" * n, x0=x0, x1=x1, _y=y, size=size, fontname="blank", _s=(max(6, round(size * 2) / 2), False, False, False, None, "Times New Roman", False, False, "", False))]))
     return out
 
 
@@ -497,17 +501,7 @@ def _write(lines, ctx):
         for s in l.segs:
             if s.chars: s.spans = _spans(s.chars, ctx.kinds, under, ctx.links)
         l.segs = [s for s in l.segs if any(p.text.strip() for p in s.spans)]
-        for s in l.segs:
-            if any("_sup" in c for c in s.chars): _mark_sup(s)
     return [l for l in lines if l.segs]
-
-
-def _mark_sup(seg):
-    """Mark the raised letters at either end of a stretch."""
-    for end in (0, -1):
-        if len(seg.spans) < 2 or "_sup" not in seg.chars[end]: continue
-        s = seg.spans[end]; s.sup = True; s.size = seg.spans[1 if end == 0 else -2].size
-        if end == 0 and not s.text.endswith(" "): s.text += " "
 
 
 # ---------- lines to paragraphs ----------
@@ -614,7 +608,7 @@ def _hang(line, x):
     if len(line.segs) > 1 or not g.chars: return
     head = 0
     for i, c in enumerate(g.chars):
-        if i and abs(c["x0"] - x) < 3.5 and not c["text"].isspace() and g.chars[i - 1]["text"].isspace(): head = i; break
+        if i and abs(c["x0"] - x) < 3.5 and not c["text"].isspace() and (g.chars[i - 1]["text"].isspace() or c["x0"] - g.chars[i - 1]["x1"] > .22 * c["size"]): head = i; break
     if not 0 < head < 12: return
     n = len("".join(c["text"] for c in g.chars[:head]).rstrip()); left = 0
     text = "".join(s.text for s in g.spans); cut = text.find(" ")
@@ -922,7 +916,8 @@ def _calm(chars):
     for c in chars: rows[round(c["_y"] / 4)].append(c)
     size = {k: st.median(c["size"] for c in r) for k, r in rows.items()}; body = st.median(size[k] for k, r in rows.items() for _ in r)
     for k, r in rows.items():
-        for c in r: c["size"] = body if .6 * body < size[k] < 1.45 * body else size[k]
+        lone = sum(not c["text"].isspace() for c in r) < 12  # a few letters measure badly
+        for c in r: c["size"] = body if lone or .6 * body < size[k] < 1.45 * body else size[k]
 
 
 def _tick(g):

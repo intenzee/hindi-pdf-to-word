@@ -185,7 +185,7 @@ def _cell_pad(b, cell, j):
     """Words that nearly touch the lines need a cell with less space inside."""
     x0 = b.x0 + sum(b.widths[:j]); x1 = x0 + sum(b.widths[j:j + cell[1]]); ls = [l for p in cell[0] if isinstance(p, Para) for l in p.lines]
     word = max((metrics.width(w, _face(s), s.bold) * _size(s) for l in ls for g in l.segs for s in g.spans for w in s.text.split()), default=0)
-    return b.pad if not ls or not b.borders else max(0, min([b.pad, (x1 - x0 - word) / 2 - .4] + [min(l.x0 - x0, x1 - l.x1) - .2 for l in ls]))
+    return b.pad if not ls or not b.borders else max(0, min([b.pad, (x1 - x0 - word) / 2 - 1.2] + [min(l.x0 - x0, x1 - l.x1) - .2 for l in ls]))
 
 
 def _stack(bs, width, top=None):
@@ -391,7 +391,7 @@ def build(pages) -> bytes:
         bs = [b for b in g["blocks"]]; _stack(bs, width, 0); tops = [b.top for b in bs if not getattr(b, "floating", False)]
         low = min((b.top for b in foot), default=H); floor = min(low - 1, H - 9); top = max(8, min(tops, default=40)); g["top_"] = top
         if head: top = max(top, max(b.end for b in head) + 1)
-        used = _stack(bs, width, top); room = floor - top - 3
+        used = _stack(bs, width, top); room = floor - top - 5
         end = max([b.end for b in bs if not getattr(b, "floating", False)] + [0])
         if LOG is not None: LOG.append((i + 1, round(used), round(room), round(top), round(floor)))
         used += _risk(bs) + .004 * used
