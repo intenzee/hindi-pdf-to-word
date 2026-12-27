@@ -284,13 +284,15 @@ def _tidy(ws):
 
 def _pieces(page, k):
     """Cut a dense page at its blank gutters and bands -> boxes with a fair share of the print each"""
-    ink = cv2.resize((page < 150).astype(np.float32), None, fx=1 / k, fy=1 / k, interpolation=cv2.INTER_AREA) > .08; share = max(1, ink.sum() / 6); out = []; todo = [(0, 0, ink.shape[1], ink.shape[0])]
+    ink = cv2.resize((page < 150).astype(np.float32), None, fx=1 / k, fy=1 / k, interpolation=cv2.INTER_AREA) > .08; u = ink.astype(np.uint8)
+    ink = ink & ~_grow(cv2.morphologyEx(u, cv2.MORPH_OPEN, np.ones((40, 1), np.uint8)) | cv2.morphologyEx(u, cv2.MORPH_OPEN, np.ones((1, 90), np.uint8)) | cv2.morphologyEx(u, cv2.MORPH_OPEN, np.ones((14, 14), np.uint8)), 3)  # rules between columns and photos are not print
+    share = max(1, ink.sum() / 6); out = []; todo = [(0, 0, ink.shape[1], ink.shape[0])]
     while todo:
         x0, y0, x1, y1 = todo.pop(); z = ink[y0:y1, x0:x1]
         if not z.any(): continue
         best = None
         if z.sum() > share:
-            for axis, least in ((0, 7), (1, 5)):  # gutters first: a band across all columns is rarer
+            for axis, least in ((0, 5), (1, 3)):  # gutters first: a band across all columns is rarer
                 blank = np.r_[False, z.sum(axis) <= (.004 * z.shape[axis] if axis == 0 else 0), False]; e = np.flatnonzero(np.diff(blank.astype(int))); total = z.sum()
                 for a, b in zip(e[::2], e[1::2]):
                     m = (a + b) // 2; part = (z[:, :m] if axis == 0 else z[:m]).sum() / total
@@ -310,6 +312,13 @@ def _page(page, k):
         x0, y0, x1, y1 = boxes[n]; z = page[int(y0 * k):int(y1 * k), int(x0 * k):int(x1 * k)]
         return [(w[0], w[1] - 6 + x0, w[2] - 6 + y0, *w[3:6], (f"piece{n}", *w[6])) for w in ocr.words(cv2.copyMakeBorder(z, *[int(6 * k)] * 4, cv2.BORDER_CONSTANT, value=255), k)]
     with ThreadPoolExecutor(2) as pool: return [w for v in pool.map(one, range(len(boxes))) for w in v]
+
+
+def words(grey, k):
+    """Reader for pages whose hidden text is wrong but whose layout is known"""
+    ws = _page(grey, k); ws = _tidy(_second(ws, grey, k) if len(ws) < 1000 else ws); rows = {}  # a newspaper page has no time for a second look
+    for w in ws: rows.setdefault(w[6], []).append(w)
+    return [w for r in rows.values() for w in sorted(r, key=lambda w: w[1])]
 
 
 def _stack(tabs, text, k):

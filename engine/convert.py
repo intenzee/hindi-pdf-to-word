@@ -50,12 +50,13 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
         picture = set(scans); shrink = lambda p: max(img[p - 1].get_size()) / 842 if p in picture and max(img[p - 1].get_size()) > 1200 else 1
         bad = sorted(scans + old + hurt); seen, turns, slow = {}, {}, []; whole = []  # whole: artwork shown as it is, its words not typed
         if bad and ocr.ready():
+            ocr.start()
             def shoot(p):  # 300 dots an inch; phone apps save pages metres wide, which are read as A4
                 big = max(img[p - 1].get_size()); k = 3508 / big if p in scans and big > 1200 else 300 / 72 if big < 1100 else 2; pic = img[p - 1].render(scale=k).to_pil(); turns[p] = scan.turned(pic) if p in scans else 0; return p, pic.rotate(turns[p], expand=True) if turns[p] else pic, k * shrink(p)
             lock = Lock()
             def look(p):
                 with lock: _, pic, k = shoot(p)  # pdfium does one thing at a time, and only pages being read are held in memory
-                try: return (p, *scan.read(pic, k)) if p in scans else (p, None, *ocr.read(pic, k))
+                try: return (p, *scan.read(pic, k)) if p in scans else (p, None, *ocr.read(pic, k, scan.words))
                 except ocr.TooSlow: slow.append(p); return p, None, [], 0
             with ThreadPoolExecutor(int(os.getenv("OCR_THREADS", "2"))) as pool: got = list(pool.map(look, bad[:OCR_PAGES]))
             for p, made, words, sure in got:
