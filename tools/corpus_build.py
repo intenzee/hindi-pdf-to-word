@@ -67,6 +67,7 @@ CAP = dict(english=12, english_scan=10, scan_clean=80, scan_poor=50, krutidev=64
 def same(a, b): u = sum((a | b).values()); return sum((a & b).values()) / u if u else 0
 def choose(docs):
     rnd = random.Random(7); ids = sorted(docs); rnd.shuffle(ids); ids.sort(key=lambda i: (not docs[i]["old"], i not in LAB.get("want", []))); got, n, per, bags = [], C.Counter(), C.Counter(), []
+    if LAB.get("frozen"): return [i for i in ids if docs[i]["old"] or i in LAB["want"]]  # the set is final: only labels.json can change it
     for i in ids:
         d = docs[i]; k = (d["org"], d["type"]); bag = sum((p["words"] for p in d["pages"]), C.Counter())
         if not d["old"] and i not in LAB.get("want", []) and (per[k] >= PER_ORG or n[d["type"]] >= CAP.get(d["type"], 999)): continue
@@ -96,7 +97,10 @@ def main():
     if "--write" not in sys.argv: return docs, rows
     for s in ("dev", "held"): (K / s).mkdir(exist_ok=True)
     (T / "ref").mkdir(exist_ok=True); old = {p.name for s in ("dev", "held") for p in (K / s).glob("*.pdf")}
+    was = {r["id"]: r for r in csv.DictReader(open(K / "index.csv"))} if (K / "index.csv").exists() else {}
     for r in rows:
+        w = was.get(r["id"]); f = K / r["split"] / f"{r['id']}.pdf"
+        if w and w["pages"] == r["pages"] and w["split"] == r["split"] and f.exists() and (T / "ref" / f"{w['ref']}.json").exists(): r["ref"] = w["ref"]; continue  # same pages: keep the very same file
         d = docs[r["id"]]; f = K / r["split"] / f"{r['id']}.pdf"; at = [p["at"] for p in d["pages"]]; other = K / ("held" if r["split"] == "dev" else "dev") / f.name
         if other.exists(): other.unlink()
         if len(at) == d["pages"][-1]["at"] + 1 == len(json.loads(pathlib.Path(d["vis"]).read_text())["pages"]): shutil.copy(d["cand"], f)
