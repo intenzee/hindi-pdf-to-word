@@ -98,7 +98,7 @@ class Para:  # left, right, first and tabs are measured from base (and edge), th
 @dataclass
 class Table:
     # rows: list of (blocks, colspan, rowspan, shade[, dict(edges=, valign=, turn=)]) | None
-    rows: list; widths: list; y: float; bottom: float; borders: bool = True; before: float = 0; heights: list = field(default_factory=list); x0: float = 0; indent: float = 0
+    rows: list; widths: list; y: float; bottom: float; borders: bool = True; before: float = 0; heights: list = field(default_factory=list); x0: float = 0; indent: float = 0; tops: list = field(default_factory=list)  # tops: where each row began on the page, whatever its height becomes
     x1 = property(lambda s: s.x0 + sum(s.widths))
 
 
@@ -109,7 +109,7 @@ class Columns:  # newspaper columns: text runs down the first, then the next
 
 @dataclass
 class Picture:
-    data: bytes; x0: float; w: float; h: float; y: float; bottom: float; before: float = 0; floating: bool = False  # floating: pinned to its place on the page
+    data: bytes; x0: float; w: float; h: float; y: float; bottom: float; before: float = 0; floating: bool = False; front: bool = False  # floating: pinned to its place on the page; front: over the text, not under it
     x1 = property(lambda s: s.x0 + s.w)
 
 

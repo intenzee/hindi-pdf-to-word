@@ -69,10 +69,18 @@ def _round(m):
     return m[h // 3:-(h // 3), w // 3:-(w // 3)].mean() > .9 and not any(m[p, q].any() for p in (slice(0, a), slice(-a, None)) for q in (slice(0, b), slice(-b, None)))
 
 
-def _clean(image, k):
+def _clean(image, k, shades=None):
     """Even out the paper, straighten, drop punch holes and dark edges -> (colour picture, ink mask)"""
     a = np.asarray(image.convert("RGB")); small = cv2.resize(a, None, fx=.125, fy=.125, interpolation=cv2.INTER_AREA)
-    paper = cv2.GaussianBlur(cv2.medianBlur(cv2.dilate(small, np.ones((5, 5), np.uint8)), 21), (0, 0), 5)
+    paper = cv2.medianBlur(cv2.dilate(small, np.ones((5, 5), np.uint8)), 21); u = k / 8; low = paper.min(2).astype(int); page = np.percentile(low, 75)
+    for x, y, w, h, n in _comps((low < .9 * page).astype(np.uint8)):  # a shaded header is not a shadow: it is a box with sharp edges
+        if w < 60 * u or h < 24 * u or n < .85 * w * h or h > .5 * low.shape[0]: continue
+        full = np.flatnonzero((low[y:y + h, x:x + w] < .9 * page).mean(1) > .6); y, h = y + int(full[0]), int(full[-1] - full[0]) + 1
+        q = int(6 * u) + 1; z = lambda r, c: low[max(0, r[0]):max(0, r[1]), max(0, c[0]):max(0, c[1])]; own = np.median(low[y:y + h, x:x + w]); mid, tall = (x + w // 5, x + w - w // 5), (y + h // 5, y + h - h // 5)
+        rings = [r for r in (z((y - 2 * q, y - q), mid), z((y + h + q, y + h + 2 * q), mid), z(tall, (x - 2 * q, x - q)), z(tall, (x + w + q, x + w + 2 * q))) if r.size]
+        if len(rings) < 3 or sum(np.median(r) > own + .7 * (page - own) for r in rings) < 3: continue
+        if shades is not None: shades.append((x * 8, y * 8, (x + w) * 8, (y + h) * 8, np.full(3, 255. * own / page)))
+    paper = cv2.GaussianBlur(paper, (0, 0), 5)
     paper = np.maximum(cv2.resize(paper, a.shape[1::-1]), 90)
     a = np.minimum(255, a.astype(np.float32) / paper * 255); m = int(9 * k); d = 255 - a.min(2)[m:-m, m:-m]; d = d[d > 45]; dark = np.percentile(d, 80) if d.size else 255
     if dark < 190: a = 255 - np.clip((255 - a - 12) * 215 / max(dark, 80), 0, 255)  # a faint scan: bring its ink to full strength, or points and commas are lost
@@ -489,19 +497,20 @@ def _gutter(rows):
     return st.median(good[max(good)]) if good else None
 
 
-def _scrawl(ws, tall):
+def _scrawl(ws, tall, tabs=()):
     """Lines that were read but make no sense: handwriting, smudged stamps. They stay as pictures"""
     rows = {}
     for w in ws:
-        if w[6][0] not in ("cell", "dash", "dots"): rows.setdefault(w[6], []).append(w)
+        x, y = w[1] + w[3] / 2, w[2] + w[4] / 2; cell = next(((i, j) for i, t in enumerate(tabs) for j, c in enumerate(t.cells) if c and c[0] < x < c[2] and c[1] < y < c[3]), None)  # each cell is judged by itself
+        if w[6][0] not in ("cell", "dash", "dots"): rows.setdefault((w[6], cell), []).append(w)
     for r in rows.values():
-        n = sum(len(w[0]) for w in r); true = sum(len(w[0]) for w in r if w[5] > 85 or w[5] > 50 and len(w[0]) > 2 and _known(w[0]) or re.search(r"\d{2}", w[0]) and w[5] > 60) / n; sure = sum(w[5] * len(w[0]) for w in r) / n; high = max(w[4] for w in r)
+        n = sum(len(w[0]) for w in r); true = sum(len(w[0]) for w in r if w[5] > 85 or w[5] > 50 and len(w[0]) > 2 and _known(w[0]) or re.search(r"\d{2}", w[0]) and w[5] > 60) / n; sure = sum(w[5] * len(w[0]) for w in r) / n; high = st.median(w[4] for w in r)
         if n > 3 and (true < .3 and sure < 55 or high > 1.6 * tall and true < .5 and sure < 75): yield r
 
 
 def read(image, k):
     """image: PIL picture at k pixels per point -> (blocks, words, confidence)"""
-    a = _clean(image, k); text, bands, photos = _panels(a, k); ink = text < 150
+    shades = []; a = _clean(image, k, shades); text, bands, photos = _panels(a, k); ink = text < 150
     hs, vs = _lines(text, k); bits = {b: q for b, q in hs + vs}; hs, vs = [b for b, _ in hs], [b for b, _ in vs]
     frame = _frame(hs, vs, ink.shape, k); hs, vs = [b for b in hs if b not in frame], [b for b in vs if b not in frame]
     tabs = _tables(hs, vs, ink.shape, k)
@@ -523,7 +532,8 @@ def read(image, k):
     for x, y, w, h in frame: shots.append(_photo(a, (x - 3 * k, y - 3 * k, x + w + 3 * k, y + h + 3 * k), k, drawn))  # a frame round the page, side by side
     tint = ink & ~drawn & ((hue := a.max(2).astype(int) - a.min(2)) > max(48, min(62, (np.median(hue[ink]) if ink.any() else 0) + 36)))
     if tint.any():  # a pen stroke is one piece, even where the ink looks black
-        _, lab = cv2.connectedComponents((ink & ~drawn).astype(np.uint8)); size = np.bincount(lab.ravel()); part = np.bincount(lab.ravel(), tint.ravel()) / np.maximum(1, size); part[0] = 0; tint = (part > .3)[lab] & ~((part < .85)[lab] & (a.max(2) < 105) & (hue < 40))  # but black letters under a pen stroke stay letters
+        _, lab = cv2.connectedComponents((ink & ~drawn).astype(np.uint8)); size = np.bincount(lab.ravel()); part = np.bincount(lab.ravel(), tint.ravel()) / np.maximum(1, size); part[0] = 0; mixed = (q := part[1:][size[1:] > 30]).size and ((q > .1) & (q < .85)).mean() > .12  # a pen colours whole strokes; print that is part coloured everywhere is only the scanner
+        tint = (part > (.85 if mixed else .3))[lab] & ~((part < .85)[lab] & (a.max(2) < 105) & (hue < 40))  # but black letters under a pen stroke stay letters
     for x0, y0, x1, y1, _ in bands + loose: tint[y0:y1, x0:x1] = False
 
     pen = np.zeros(ink.shape, bool)
@@ -551,9 +561,16 @@ def read(image, k):
         ws += [(*w[:6], ("more", *w[6])) for w in more]; _strike(left, more, k)
     def touched(w): box = slice(max(0, int(w[2] * k)), int((w[2] + w[4]) * k)), slice(max(0, int((w[1] - 8) * k)), int((w[1] + w[3] + 8) * k)); return pen[box].sum() > .1 * max(1, ink[box].sum())
     if pen.any(): ws = [(*w[:5], min(w[5], 45), w[6]) if re.search(r"\d", w[0]) and touched(w) else w for w in ws]  # a pen stroke over or beside a figure may have taken part of it
-    for r in list(_scrawl(ws, tall)):
+    for r in list(_scrawl(ws, tall, tabs)):
         ws = [w for w in ws if w not in r]
         for w in r: box = slice(max(0, int(w[2] * k)), int((w[2] + w[4]) * k)), slice(max(0, int(w[1] * k)), int((w[1] + w[3]) * k)); left[box] |= ink[box] & ~drawn[box]
+    again = 0
+    for x, y, w, h, n in sorted(_comps(_grow(left, 7 * k, 1.5 * k)), key=lambda c: -c[4]):  # a line of print nobody read is looked at by itself
+        if again > 15 or w < 1.5 * tall * k or not .7 * tall * k < h < 2.4 * tall * k or left[y:y + h, x:x + w].sum() < .06 * w * h: continue
+        again += 1; z = np.where(_grow(left[y:y + h, x:x + w], 3), text[y:y + h, x:x + w], 255).astype(np.uint8); m = int(12 * k); got = ocr.words(cv2.copyMakeBorder(z, m, m, m, m, cv2.BORDER_CONSTANT, value=255), k, 7)
+        got = [(q[0], q[1] - 12 + x / k, q[2] - 12 + y / k, *q[3:6], ("again", again, *q[6])) for q in got if re.search(r"\w", q[0])]
+        if got and np.mean([q[5] for q in got]) > 45 and len(_sane(got, tall)) == len(got): ws += got; _strike(left, got, k)
+        elif left[y:y + h, x:x + w].sum() > 6 * tall * k * k: marks.append((x + 3 * k, y, x + w - 3 * k, y + h)); left[y:y + h, x:x + w] = False
     for x, y, w, h, _ in _comps(_grow(left, 7 * k)):  # what nobody could read: photos, emblems, black signatures
         if min(w, h) > 20 * k and left[y:y + h, x:x + w].sum() > 20 * k * k: marks.append((x + 3 * k, y + 3 * k, x + w - 3 * k, y + h - 3 * k))
     kept = np.zeros(ink.shape, bool); real = [w for w in ws if w[6][0] != "dots" and re.search("[A-Za-z\u0904-\u0939]", w[0])]; n = sum(len(w[0]) for w in real)
@@ -648,7 +665,7 @@ def read(image, k):
     segs.sort(key=lambda s: s.y); _serials(segs); rules = [(x / k, (x + w) / k, y / k) for x, y, w, _ in flat if w > .3 * W and not any(s.x0 < (x + w / 2) / k < s.x1 and -2 < y / k - s.y < .5 * s.size and w / k < 1.3 * (s.x1 - s.x0) for s in segs)]; out = []; free = segs
     for t in tabs:
         x0, y0, x1, y1 = t.bbox; inside = [s for s in free if x0 < (s.x0 + s.x1) / 2 < x1 and y0 < s.y - s.size * .3 < y1]
-        tb = inside and scan_blocks._table(t, inside, [], [(dict(x0=b[0] / k, top=b[1] / k, x1=b[2] / k, bottom=b[3] / k), _tone(b[4])) for b in bands])
+        tb = inside and scan_blocks._table(t, inside, [], [(dict(x0=b[0] / k, top=b[1] / k, x1=b[2] / k, bottom=b[3] / k), _tone(b[4])) for b in bands + shades])
         if tb: out.append(tb); free = [s for s in free if all(s is not q for q in inside)]
     for b in loose:
         x0, y0, x1, y1 = (v / k for v in b[:4]); inside = [s for s in free if x0 < (s.x0 + s.x1) / 2 < x1 and y0 < s.y - s.size * .3 < y1]
@@ -661,12 +678,14 @@ def read(image, k):
     for p in [b for b in out if isinstance(b, layout.Para)]: p.fixed = True; p.pitch = max(p.pitch, 1.2 * p.lines[0].size)
     for t in [b for b in out if isinstance(b, layout.Table)]:
         fit = (H / k - 56 - .7 * len(t.rows) - max(14, t.y)) / (t.bottom - t.y)
-        if fit < 1: t.heights = [v * fit for v in t.heights]  # a frame as tall as the paper must leave room for margins
+        if fit < 1: t.tops = [sum(t.heights[:i]) for i in range(len(t.heights))]; t.heights = [v * fit for v in t.heights]  # a frame as tall as the paper must leave room for margins
         for i, row in enumerate(t.rows):
-            for c in [c for c in row if c and c[0]]:  # text must not make its row taller than it was
-                sp = [v for p in c[0] if isinstance(p, layout.Para) for l in p.lines for g in l.segs for v in g.spans]; sizes = sorted(v.size for v in sp for _ in v.text)
-                if sizes and max(sizes) < 1.7 * min(sizes):  # one letter size in a cell
+            of = lambda c: [v for p in c[0] if isinstance(p, layout.Para) for l in p.lines for g in l.segs for v in g.spans]
+            for group, most in [([c], 1.7) for c in row if c and c[0]] + [([c for c in row if c and c[0]], 1.45)]:  # one letter size in a cell, and along a row unless they clearly differ
+                sp = [v for c in group for v in of(c)]; sizes = sorted(v.size for v in sp for _ in v.text)
+                if sizes and max(sizes) < most * min(sizes):
                     for v in sp: v.size = sizes[len(sizes) // 3]
+            for c in [c for c in row if c and c[0]]:  # text must not make its row taller than it was
                 room = sum(t.heights[i:i + c[2]]) / sum(len(p.lines) for p in c[0]) if t.heights else 999  # two columns of text have no fixed rows
                 for p in c[0]: p.fixed = True; p.pitch = max(p.lines[0].size, min(p.pitch, room - .5))
     for p in [b for b in out if isinstance(b, layout.Para) and len(b.lines) == 1 and b.align == "left"]: p.right = -max(0, min(30, W / k - hi - 16))  # a short line may run into the margin rather than wrap
@@ -676,4 +695,8 @@ def read(image, k):
         if up and not up[-1].rule: up[-1].rule = "bottom"
         elif dn and not dn[0].rule: dn[0].rule = "top"
     out.sort(key=lambda b: b.y)
-    return [p for p in shots[:20] + [_photo(a, m, k, own) for m in marks[:20]] if p] + out, ws, 0 if blurred else st.mean(w[5] for w in ws)
+    held = [_photo(a, m, k, own) for m in marks[:20]]
+    for i, p in enumerate(held):  # a cell's shading would hide a picture that lies under it
+        if p and (b := next((b for b in bands + shades if b[0] / k < p.x0 + p.w / 2 < b[2] / k and b[1] / k < p.y + p.h / 2 < b[3] / k), None)):
+            c = np.array(Image.open(io.BytesIO(p.data)).convert("RGB")); g = c.min(2).astype(int); see = np.clip((min(b[4]) - 25 - g) * 3, 0, 255); f = io.BytesIO(); Image.fromarray(np.dstack([c, see]).astype(np.uint8), "RGBA").save(f, "PNG", optimize=True); p.data, p.front = f.getvalue(), True
+    return [p for p in shots[:20] + held if p] + out, ws, 0 if blurred else st.mean(w[5] for w in ws)

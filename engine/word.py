@@ -90,7 +90,7 @@ class Out:
         pic = f'<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{s.id}" name="Picture {s.id}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
         who = f'<wp:docPr id="{s.id}" name="Picture {s.id}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>'
         if pin is None: return f'<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/>{who}{pic}</wp:inline></w:drawing></w:r>'
-        return (f'<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{s.id + 1}" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>'
+        return (f'<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{s.id + 1}" behindDoc="{0 if b.front else 1}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>'
                 f'<wp:positionH relativeFrom="page"><wp:posOffset>{int(pin[0] * 12700)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>{int(pin[1] * 12700)}</wp:posOffset></wp:positionV>'
                 f'<wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>{who}{pic}</wp:anchor></w:drawing></w:r>')
 
@@ -175,11 +175,11 @@ def _height(b, width, slack=0):
         for i, c in enumerate(b.parts):  # a page number at the foot of a column rises a little, to leave room for a longer line
             if c and c[-1].before > 15 and len(c) > 1: tall[i] -= min(13, c[-1].before - 4); c[-1].before = max(4, c[-1].before - 13)
         return max(tall)
-    b.top, b.end = b.y, b.bottom; k = min(1, width / sum(b.widths)) if sum(b.widths) > width + 30 else 1; b.w = [w * k for w in b.widths]; b.pad = _padding(b); b.heights = b.heights if hasattr(b, "tall") else [max(1, h - .5) for h in b.heights]; rows = list(b.heights) or [0] * len(b.rows); tall = []
+    b.top, b.end = b.y, b.bottom; k = min(1, width / sum(b.widths)) if sum(b.widths) > width + 30 else 1; b.w = [w * k for w in b.widths]; b.pad = _padding(b); b.heights = b.heights if hasattr(b, "tall") else [max(1, h - .5) for h in b.heights]; rows = list(b.heights) or [0] * len(b.rows); tall = []; b.tops = b.tops or [sum(b.heights[:i]) + i * .5 for i in range(len(b.heights))]
     for i, row in enumerate(b.rows):
         for j, cell in enumerate(row):
             if not cell: continue
-            bs, cs, rs = cell[:3]; y0 = b.y + sum(b.heights[:i]) + i * .5 if b.heights else None
+            bs, cs, rs = cell[:3]; y0 = b.y + b.tops[i] if b.tops else None
             h = _stack(bs, sum(b.w[j:j + cs]) - 2 * _cell_pad(b, cell, j), y0)
             if len(cell) > 4 and cell[4].get("turn"): h = 0  # its lines run upwards
             had = sum(b.heights[i:i + rs]) - .6 if b.heights else 0
@@ -280,7 +280,7 @@ def _table(b, out, left):
             bs, cs, rs, shade = cell[:4]; more = cell[4] if len(cell) > 4 else {}; w = sum(b.w[j:j + cs]); edges = more.get("edges"); tcb = shd = ""
             if edges and any(e != base for e in edges): tcb = "<w:tcBorders>" + "".join(_edge(e, s) for e, s in zip(edges, _SIDES)) + "</w:tcBorders>"
             if shade: shd = f'<w:shd w:val="clear" w:color="auto" w:fill="{shade}"/>'
-            h = sum(b.tall[i:i + rs]); va = _stand(bs, h, b.y + sum(b.heights[:i]) + i * .5 if b.heights else None, sum(b.heights[i:i + rs]) if b.heights else 0) if not more.get("turn") else "center"
+            h = sum(b.tall[i:i + rs]); va = _stand(bs, h, b.y + b.tops[i] if b.tops else None, sum(b.heights[i:i + rs]) if b.heights else 0) if not more.get("turn") else "center"
             if va != "top" and bs: bs[0].before = 0
             pad = _cell_pad(b, cell, j); a = xs[j] + pad; parts = _emit(bs, out, *((bs[0].base, bs[0].edge) if more.get("turn") and bs else (a, xs[j + cs] - pad)), True) or [_thin()]
             mar = f'<w:tcMar><w:left w:w="{tw(pad)}" w:type="dxa"/><w:right w:w="{tw(pad)}" w:type="dxa"/></w:tcMar>' if pad < b.pad - .05 else ""
@@ -385,7 +385,7 @@ def _fit_paper(g):
         for f, v in list(vars(o).items()):
             if f in ("chars", "data"): continue
             if isinstance(v, float) or isinstance(v, int) and not isinstance(v, bool): setattr(o, f, v * k)
-            elif f in ("tabs", "widths", "heights"): setattr(o, f, [x * k for x in v])
+            elif f in ("tabs", "widths", "heights", "tops"): setattr(o, f, [x * k for x in v])
             elif f == "xs": o.xs = [(a * k, b * k) for a, b in v]
             else: walk(v)
     walk(g["blocks"])
