@@ -74,7 +74,9 @@ def _clean(image, k):
     a = np.asarray(image.convert("RGB")); small = cv2.resize(a, None, fx=.125, fy=.125, interpolation=cv2.INTER_AREA)
     paper = cv2.GaussianBlur(cv2.medianBlur(cv2.dilate(small, np.ones((5, 5), np.uint8)), 21), (0, 0), 5)
     paper = np.maximum(cv2.resize(paper, a.shape[1::-1]), 90)
-    a = np.minimum(255, a.astype(np.float32) / paper * 255).astype(np.uint8); ink = a.min(2) < 150
+    a = np.minimum(255, a.astype(np.float32) / paper * 255); m = int(9 * k); d = 255 - a.min(2)[m:-m, m:-m]; d = d[d > 45]; dark = np.percentile(d, 80) if d.size else 255
+    if dark < 190: a = 255 - np.clip((255 - a - 12) * 215 / max(dark, 80), 0, 255)  # a faint scan: bring its ink to full strength, or points and commas are lost
+    a = a.astype(np.uint8); ink = a.min(2) < 150
     loose = ink & ~_grow(cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_OPEN, np.ones((int(7 * k),) * 2, np.uint8)), 5 * k)  # tilt is judged on text, not on banners
     s = cv2.resize(loose.astype(np.float32), None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA); h, w = s.shape
     turn = lambda q, t, bg, c: cv2.warpAffine(q, cv2.getRotationMatrix2D((c[1] / 2, c[0] / 2), t, 1), c[::-1], borderValue=bg)
