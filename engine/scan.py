@@ -612,6 +612,7 @@ def read(image, k):
         for p in names[max(0, n - 6):n]:
             if p in rows and q in rows and p[0] == q[0] and abs(level(rows[p]) - level(rows[q])) < .3 * tall and all(u[1] + u[3] <= v[1] + 2 or v[1] + v[3] <= u[1] + 2 for u in rows[p] for v in rows[q]): rows[q] = rows.pop(p) + rows[q]
     fit = lambda r: max(6, min(40, (r[-1][1] + r[-1][3] - r[0][1]) / max(.5, _wide(" ".join(w[0] for w in r)))))
+    wordwise = lambda r: st.median(q) if (q := [w[3] / max(.5, _wide(w[0])) for w in r if len(w[0]) > 2]) else 99  # letter size by the width of single words, whatever the gaps between them
     long = [fit(r) for r in rows.values() if len(r) > 4]; high = lambda w: w[4] * (1 if re.search("[\u0900-\u097f]", w[0]) else 1.3); usual_high = st.median(high(w) for w in ws)  # figures are shorter than Hindi letters of the same size
     body = max(6, min(30, round(2 * min(1.35 * usual_high, max(.95 * usual_high, st.median(long) if len(long) > 2 else 1.1 * usual_high))) / 2)); segs = []
     flat = [b for b in hs if not any(t.bbox[0] - 3 <= b[0] / k and (b[0] + b[2]) / k <= t.bbox[2] + 3 and t.bbox[1] - 3 <= b[1] / k <= t.bbox[3] + 3 for t in tabs)]
@@ -621,11 +622,17 @@ def read(image, k):
         for n, r in rows.items():
             for i, w in enumerate(r):
                 if n[0] < 0 and w[1] < gut - 9 and gut < w[1] + w[3] < gut + min(25, .6 * w[3]): r[i] = (*w[:3], gut - 2 - w[1], *w[4:]); ws.append(r[i]); thick[id(r[i])] = thick[id(w)]; ws[:] = [v for v in ws if v is not w]
+    main = [min(w[1] for w in r) for (home, _), r in rows.items() if home < 0 and sum(len(w[0]) for w in r) > 12]; side = np.percentile(main, 25) if len(main) > 3 else 0
+    for key, r in list(rows.items()) if side else ():  # punch holes and specks beside the text
+        if key[0] >= 0: continue
+        for out in ([w for w in r if w[1] + w[3] < side - 6], [w for w in r if w[1] > hi + 6]):
+            if out and sum(len(w[0]) for w in out) < 4 and all(w[5] < 60 or not re.search(r"\w", w[0]) for w in out): r[:] = [w for w in r if all(w is not o for o in out)]; ws[:] = [w for w in ws if all(w is not o for o in out)]
+        if not r: del rows[key]
     inn = {}  # one type size per table, so cells look alike
     for (home, _), r in rows.items():
         if home >= 0: inn.setdefault(next(n for n, t in enumerate(tabs) if cells[home] in t.cells), []).extend(high(w) for w in r if len(w[0]) > 1 and re.search(r"\w", w[0]))
     for (home, _), r in rows.items():
-        r.sort(key=lambda w: w[1]); h = st.median([w[4] for w in r if w[5] > 60 and len(w[0]) > 1] or [w[4] for w in r]); n = len(" ".join(w[0] for w in r)); size = max(6, round(2 * body * low / usual_high) / 2) if n > 5 and (low := st.median(high(w) for w in r)) < .74 * usual_high and fit(r) < .85 * body else body if h < 1.25 * tall else round(min(fit(r), body * h / tall * 1.15)) if n > 5 else round(body * h / tall) if h > 1.6 * tall and min(w[5] for w in r) > 80 else body; y = st.median(w[2] + w[4] for w in r) - size * .2; parts = [[r[0]]]
+        r.sort(key=lambda w: w[1]); h = st.median([w[4] for w in r if w[5] > 60 and len(w[0]) > 1] or [w[4] for w in r]); n = len(" ".join(w[0] for w in r)); size = max(6, round(2 * body * low / usual_high) / 2) if n > 5 and (low := st.median(high(w) for w in r)) < .74 * usual_high and fit(r) < .85 * body else body if h < 1.25 * tall else round(max(6, min(fit(r), 1.2 * wordwise(r), body * h / tall * 1.15))) if n > 5 else round(body * h / tall) if h > 1.6 * tall and min(w[5] for w in r) > 80 else body; size = min(size, body if h < 1.9 * tall else 99, max(6, round(2 * wordwise(r)) / 2) if wordwise(r) < .82 * body else 99) if home < 0 and (len(r) > 1 or n > 3) and max(len(w[0]) for w in r) < 9 and all(b[1] - a[1] - a[3] > 2 * body for a, b in zip(r, r[1:])) else size; y = st.median(w[2] + w[4] for w in r) - size * .2; parts = [[r[0]]]
         full = home < 0 and r[0][1] < lo + 6 * size and r[-1][1] + r[-1][3] > hi - 2 * size  # a justified line has wide gaps, but it is one line
         for p, w in zip(r, r[1:]): parts.append([w]) if gut and home < 0 and p[1] + p[3] <= gut + 1 and w[1] >= gut - 1 and w[1] - p[1] - p[3] > 6 or w[1] - p[1] - p[3] > (4 if full and sum(len(v[0]) for v in parts[-1]) > 5 else 2.2) * size else parts[-1].append(w)
         if home >= 0: v = inn[next(n for n, t in enumerate(tabs) if cells[home] in t.cells)]; size = min(body, max(6, round(2 * body * st.median(v) / usual_high) / 2)) if v else body; size = max(6, .75 * size, min(size, int(2 * (cells[home][2] - cells[home][0] - 9) / 1.06 / max(_wide(" ".join(w[0] for w in q)) for q in parts)) / 2)); size = max(4.5, min(size, int(2 * (cells[home][2] - cells[home][0] - 8.5) / 1.15 / max(_wide(w[0]) for w in r)) / 2))  # a cell's line must fit the cell
@@ -657,6 +664,9 @@ def read(image, k):
         if fit < 1: t.heights = [v * fit for v in t.heights]  # a frame as tall as the paper must leave room for margins
         for i, row in enumerate(t.rows):
             for c in [c for c in row if c and c[0]]:  # text must not make its row taller than it was
+                sp = [v for p in c[0] if isinstance(p, layout.Para) for l in p.lines for g in l.segs for v in g.spans]; sizes = sorted(v.size for v in sp for _ in v.text)
+                if sizes and max(sizes) < 1.7 * min(sizes):  # one letter size in a cell
+                    for v in sp: v.size = sizes[len(sizes) // 3]
                 room = sum(t.heights[i:i + c[2]]) / sum(len(p.lines) for p in c[0]) if t.heights else 999  # two columns of text have no fixed rows
                 for p in c[0]: p.fixed = True; p.pitch = max(p.lines[0].size, min(p.pitch, room - .5))
     for p in [b for b in out if isinstance(b, layout.Para) and len(b.lines) == 1 and b.align == "left"]: p.right = -max(0, min(30, W / k - hi - 16))  # a short line may run into the margin rather than wrap
