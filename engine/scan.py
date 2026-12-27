@@ -155,6 +155,15 @@ def _tidy(ws):
     return out
 
 
+def _joined(boxes, gap):
+    """Pieces of one picture that touch or nearly touch become one box"""
+    out = []
+    for b in boxes:
+        near = [o for o in out if b[0] - gap < o[2] and o[0] - gap < b[2] and b[1] - gap < o[3] and o[1] - gap < b[3]]
+        out = [o for o in out if o not in near]; q = near + [b]; q = (min(v[0] for v in q), min(v[1] for v in q), max(v[2] for v in q), max(v[3] for v in q)); out.append(q)
+    return out if len(out) == len(boxes) else _joined(out, gap)
+
+
 def _strike(left, ws, k):
     for w in ws: left[max(0, int((w[2] - 3) * k)):int((w[2] + w[4] + 3) * k), max(0, int((w[1] - 3) * k)):int((w[1] + w[3] + 3) * k)] = False
 
@@ -197,8 +206,11 @@ def read(image, k):
     for m in art:  # letters found inside an emblem or a signature belong to the picture
         got = [w for w in ws if inside(w, m)]; box = slice(max(0, int(m[1])), int(m[3])), slice(max(0, int(m[0])), int(m[2]))
         if got and sum(len(w[0]) for w in got) < 12 and max(w[5] * (len(w[0]) > 3) for w in got) < 85: ws = [w for w in ws if w not in got]; left[box] |= ink[box]
-    own = _grow(left | tint, 4); ws = _tidy(ws)
+    own = ~drawn | _grow(tint, 3)  # a cut-out shows everything in its place but the words and lines that are typed
+    for w in ws: own[max(0, int((w[2] - 1) * k)):int((w[2] + w[4] + 1) * k), max(0, int((w[1] - 1) * k)):int((w[1] + w[3] + 1) * k)] = False
+    own |= _grow(tint, 3) & ~drawn; ws = _tidy(ws)
     if not ws: return [], [], 0
+    marks = _joined(marks, 6 * k)
     # words -> lines, with thickness for bold and drawn lines for underline
     thick = {}
     for w in ws:
@@ -219,7 +231,7 @@ def read(image, k):
         r.sort(key=lambda w: w[1]); h = st.median(w[4] for w in r); n = len(" ".join(w[0] for w in r)); size = body if h < 1.25 * tall else round(min(fit(r), body * h / tall * 1.15)) if n > 5 else round(body * h / tall); y = st.median(w[2] + w[4] for w in r) - size * .2; parts = [[r[0]]]
         full = home < 0 and r[0][1] < lo + 6 * size and r[-1][1] + r[-1][3] > hi - 2 * size  # a justified line has wide gaps, but it is one line
         for p, w in zip(r, r[1:]): parts.append([w]) if w[1] - p[1] - p[3] > (4 if full and sum(len(v[0]) for v in parts[-1]) > 5 else 2.2) * size else parts[-1].append(w)
-        if home >= 0: size = max(6, min(size, int(2 * (cells[home][2] - cells[home][0] - 8) / max(_wide(" ".join(w[0] for w in q)) for q in parts)) / 2))  # a cell's line must fit the cell
+        if home >= 0: size = max(6, min(size, int(2 * (cells[home][2] - cells[home][0] - 9) / 1.06 / max(_wide(" ".join(w[0] for w in q)) for q in parts)) / 2))  # a cell's line must fit the cell
         for q in parts:
             fat = st.median(thick[id(w)] for w in q) > 1.22 * usual; heavy = [thick[id(w)] > 1.25 * max(usual, st.median(thick[id(v)] for v in q) if len(q) < 4 else sorted(thick[id(v)] for v in q)[len(q) // 3]) and len(w[0]) > 1 for w in q]; spans = []
             line = [any(x / k < w[1] + w[3] / 2 < (x + l) / k and -2 < yy / k - y < .5 * size for x, yy, l, _ in flat) for w in q]; allund = sum(line) >= .5 * len(q)
@@ -244,6 +256,6 @@ def read(image, k):
         for i, row in enumerate(t.rows):
             for c in [c for c in row if c and c[0]]:  # text must not make its row taller than it was
                 room = sum(t.heights[i:i + c[2]]) / sum(len(p.lines) for p in c[0])
-                for p in c[0]: p.exact = True; p.pitch = max(1.08 * p.lines[0].size, min(p.pitch, room))
+                for p in c[0]: p.exact = True; p.pitch = max(1.04 * p.lines[0].size, min(p.pitch, room))
     out.sort(key=lambda b: b.y)
     return shots[:20] + [_photo(a, m, k, own) for m in marks[:20]] + out, ws, st.mean(w[5] for w in ws)
