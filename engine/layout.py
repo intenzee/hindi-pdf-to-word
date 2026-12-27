@@ -276,7 +276,7 @@ def _join(bits):
         else: rows.append([b])
     for r in rows:
         cur = None
-        for b in sorted(r):
+        for b in sorted(r, key=lambda b: tuple("" if v is None else v for v in b)):
             small = cur and b[1] - b[0] < 14 and cur[5] < 14
             if cur and b[0] - cur[1] < (5 if small else 1.6): cur[1] = max(cur[1], b[1]); cur[3] = max(cur[3], b[3]); cur[5] = max(cur[5], b[1] - b[0])
             else:

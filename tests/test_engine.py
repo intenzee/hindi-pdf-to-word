@@ -151,3 +151,6 @@ def test_one_odd_page_does_not_lose_the_file(monkeypatch):
         return real(page, *a, **k)
     monkeypatch.setattr(layout, "page_blocks", fails); r = convert(f.read_bytes())
     assert dict(code="layout", pages=[1]) in r.warnings and len(r.docx) > 5000
+
+
+def test_two_lines_in_one_place_one_without_a_colour(): assert layout._join([(10, 90, 50, 1, None), (10, 90, 50, 1, "FF0000")])
