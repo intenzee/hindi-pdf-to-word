@@ -383,16 +383,6 @@ def _page(page, k):
     with ThreadPoolExecutor(2) as pool: return [w for v in pool.map(one, range(len(boxes))) for w in v]
 
 
-def words(grey, k):
-    """Reader for pages whose hidden text is wrong but whose layout is known"""
-    if _dense(grey, k): ws = _tidy(_page(grey, k))
-    else:
-        with ThreadPoolExecutor(2) as pool: hin = pool.submit(ocr.words, grey, k, 3, "hin"); ws = _tidy(_second(_page(grey, k), grey, k, hin.result()))
-    rows = {}  # a newspaper page has no time for a second look
-    for w in ws: rows.setdefault(w[6], []).append(w)
-    return [w for r in rows.values() for w in sorted(r, key=lambda w: w[1])]
-
-
 def _stack(tabs, text, k):
     """Small table cells confuse a page reader: cut them out and stack them in one tall strip -> (page without them, strip, places, dashes)"""
     todo = [c for t in tabs if len(t.cells) > 5 for c in t.cells if c[2] - c[0] < .45 * text.shape[1] / k and c[3] - c[1] < 90]; strip, spots, dashes, y, page = [], [], [], int(6 * k), text.copy()
@@ -416,7 +406,8 @@ def _cells(tabs, got, big, spots, k):
     first = {q[2]: pick(got, *q) for q in spots}; cols = {}
     for t in tabs:
         for c in t.cells: cols.setdefault((id(t), round(c[0] / 6)), []).append(c)
-    english = {c for col in cols.values() if len(n := [roman(w[0]) for c in col for w in first.get(c, []) if re.search(r"[^\W\d_]", w[0])]) > 3 and sum(n) > .6 * len(n) for c in col}
+    noise = lambda col: (v := [w[0] for c in col for w in first.get(c, [])]) and sum(_known(t) and len(t) > 2 for t in v) > 1 and st.median([len(t) for t in v if roman(t)] or [9]) < 4  # हाँ looks like "Bl"
+    english = {c for col in cols.values() if not noise(col) and len(n := [roman(w[0]) for c in col for w in first.get(c, []) if re.search(r"[^\W\d_]", w[0])]) > 3 and sum(n) > .6 * len(n) for c in col}
     sure = lambda v, c: sum((w[5] + (0 if c in english else 12 * _known(w[0]) - 15 * roman(w[0]))) * len(w[0]) for w in v) / max(1, sum(len(w[0]) for w in v))
     ask = {"eng": [], "hin": []}
     for q in spots:
