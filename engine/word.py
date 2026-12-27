@@ -147,7 +147,7 @@ def _para(b, out, shift, page_no=None, slack=0):
     """shift: how far the paragraph's own area starts from the left (and right) of the place it is put."""
     p = P(line=b.pitch, exact=b.exact, left=b.left + shift[0], right=b.right + shift[1], first=b.first, align=b.align, rule=b.rule, shade=b.shade)
     if b.align in ("center", "right") : p.left, p.right, p.first = (max(0, b.left) + shift[0], max(0, b.right) + shift[1], 0)
-    if slack and len(b.lines) == 1 and b.align == "left": p.right = min(p.right, 0) - slack  # a line that just fitted must not wrap over a hair
+    if slack and len(b.lines) == 1 and b.align == "left": p.right = min(p.right, 0) - slack - _past(b)  # a line that just fitted must not wrap over a hair
     p.tabs = [(t + shift[0], "left", "") for t in b.tabs if not (b.first < 0 and abs(t - b.left) < 1)]
     runs = []; lines = b.lines
     for i, l in enumerate(lines):
@@ -166,9 +166,12 @@ def _para(b, out, shift, page_no=None, slack=0):
 
 
 # ---------- blocks ----------
+def _past(b): return max(0, b.lines[0].x1 - b.edge) if len(b.lines) == 1 and len(b.lines[0].segs) > 1 and b.edge is not None and b.align == "left" else 0  # a header line reaching beyond the text below it
+
+
 def _height(b, width, slack=0):
     """Plan a block and tell how tall it will be."""
-    if isinstance(b, Para): return _plan(b, (width if b.base is None or b.edge is None else b.edge - b.base) + (slack if len(b.lines) == 1 else 0))
+    if isinstance(b, Para): return _plan(b, (width if b.base is None or b.edge is None else b.edge - b.base) + (slack + _past(b) if len(b.lines) == 1 else 0))
     if isinstance(b, Picture): b.top, b.end = b.y, b.bottom; return b.h
     if isinstance(b, Columns):
         b.top, b.end = b.y, b.bottom; tall = [_stack(c, x1 - x0, b.y) for c, (x0, x1) in zip(b.parts, b.xs)]

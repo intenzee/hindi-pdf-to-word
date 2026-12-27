@@ -173,3 +173,11 @@ def test_text_keeps_its_place_when_word_needs_fewer_lines():
     a, b = p(100, "छोटा वाक्य", "यहाँ"), p(200, "नीचे")
     word._stack([a, b], 450, 80)
     assert a.n == 1 and abs(b.before - (b.top - a.top - a.n * a.pitch)) < .5
+
+
+def test_header_wider_than_the_text_stays_on_one_line():
+    from engine import word
+    from engine.layout import Line, Para, Seg, Span
+    b = Para([Line([Seg(70, 180, 50, 11, [Span("[2024:RJ-JP:31125]", 11)]), Seg(300, 310, 50, 11, [Span("6", 11)]), Seg(400, 520, 50, 11, [Span("[CW-11363/2024]", 11)])], 50)], y=50, pitch=16, base=70, edge=480, tabs=[230, 330])
+    word._height(b, 410); assert b.n == 1 and not b.squeeze
+    assert word._para(b, word.Out(docx.Document()), (0, 0), None, 6).right < -40
