@@ -246,7 +246,7 @@ def _tidy(ws):
         if t in ("|", "।", "I", "l") and (t != "I" and t != "l" or hindi and w[5] < 80):
             if hindi and not before[0].endswith("।"): out[-1] = (before[0] + "।", before[1], before[2], w[1] + w[3] - before[1], *before[4:])
             continue
-        t = re.sub(r"(?<=[\u0900-\u0965])[|]+$", "।", t).replace(",/", "/").replace("//", "/" if not "http" in t else "//").replace("।।", "।"); t = re.sub(r"(?<=[\u0900-\u097f)])\.{3}$|^\.{3}$", "", t); t = re.sub(r"^(\(?\d{1,2})[-—–]+[.,]*$", r"\1-", t); out += [(t, *w[1:])] if t else []
+        t = re.sub(r"(?<=[\u0900-\u0965])[|]+$", "।", t).replace(",/", "/").replace("//", "/" if not "http" in t else "//").replace("।।", "।"); t = re.sub(r"(?<=[\u0900-\u097f)])\.{3}$|^\.{3}$", "", t); t = re.sub(r"^\(24.7\)", "(24x7)", t); t = re.sub(r"^(\(?\d{1,2})[-—–]+[.,]*$", r"\1-", t); out += [(t, *w[1:])] if t else []
     return out
 
 
@@ -300,26 +300,24 @@ def _strike(left, ws, k):
 
 
 def _fit(bs, H, right):
-    """Leave room for lines that wrap in Word, by drawing in the blank gaps, so one page stays one page"""
+    """Leave room for lines that wrap in Word, so one page stays one page: take it from the blank gaps, then the line spacing, then the type"""
     if not bs: return
-    ends = lambda b: b.y + b.pitch * (len(b.lines) - 1) + b.pitch * .2 if isinstance(b, layout.Para) else b.bottom
-    starts = lambda b: b.y - b.pitch * .8 if isinstance(b, layout.Para) else b.y
-    spare = 16
-    for b in bs:
-        if isinstance(b, layout.Para):
-            spare += b.pitch * max(0, np.ceil(1.06 * sum(_wide(l.text) * l.size for l in b.lines) / max(60, right - b.lines[-1].x0)) - len(b.lines))
-            if len(b.lines[0].segs) > 1 and b.lines[0].segs[-1].x0 + 1.06 * _wide("".join(s.text for s in b.lines[0].segs[-1].spans)) * b.lines[0].size > right + 20: spare += b.pitch
-        else: spare += .04 * (b.bottom - b.y)
-    need = max(map(ends, bs)) + spare - (H - 24); gaps = [max(0, starts(b) - ends(a) - 2) for a, b in zip(bs, bs[1:])]; cut = min(.75, need / sum(gaps)) if need > 0 and sum(gaps) else 0; up = 0
-    tight = min(1, max(.88, 1 - (need - cut * sum(gaps)) / H)) if need > 0 else 1; top = bs[0].y
-    for b, g in zip(bs, [0] + gaps):
-        up += cut * g; b.y -= up
-        if not isinstance(b, layout.Para): b.bottom -= up
-    if tight < .995:
-        for b in bs:
-            b.y = top + (b.y - top) * tight
-            if isinstance(b, layout.Para): b.pitch = max(1.1 * b.lines[0].size, b.pitch * tight)
-            else: b.bottom = top + (b.bottom - top) * tight; b.heights = [v * tight for v in b.heights]
+    para = lambda b: isinstance(b, layout.Para); end = lambda b: b.y + b.pitch * (len(b.lines) - .8) if para(b) else b.bottom; start = lambda b: b.y - b.pitch * .8 if para(b) else b.y
+    gaps = [max(0, start(b) - end(a)) for a, b in zip(bs, bs[1:])]; top = max(14, start(bs[0])); size = [b.lines[0].size if para(b) else 0 for b in bs]
+    def lines(b, f):
+        room = max(60, right - min(l.x0 for l in b.lines)); last = b.lines[0].segs[-1]; tabbed = len(b.lines[0].segs) > 1
+        if tabbed and len(b.lines) == 1: return 1 + (last.x0 + 1.06 * f * _wide("".join(s.text for s in last.spans)) * last.size > right + 20)
+        return max(len(b.lines) if f == 1 else 1, int(np.ceil(1.05 * f * sum(_wide(l.text) * l.size for l in b.lines) / room)))
+    plans = [(1, 1, 1), (.75, 1, 1), (.5, 1, 1), (.5, .95, 1), (.35, .92, 1), (.3, .9, .96), (.2, .88, .92), (.15, .86, .88)]
+    def high(g, p, f): return [max(1.1 * z * f, b.pitch * p) * lines(b, f) if para(b) else (b.bottom - b.y) * (1.02 if p == 1 else 1.02 * p) for b, z in zip(bs, size)]
+    g, p, f = next((q for q in plans if top + sum(high(*q)) + sum(v * q[0] if v > 3 else v for v in gaps) < H - 34), plans[-1]); y = top
+    for b, z, gap in zip(bs, size, [0] + [v * g if v > 3 else v for v in gaps]):
+        y += gap
+        if para(b):
+            b.pitch = max(1.1 * z * f, b.pitch * p); b.y = y + .8 * b.pitch; y = end(b)
+            if f < 1:
+                for s in [s for l in b.lines for v in l.segs for s in v.spans]: s.size *= f
+        else: b.bottom = y + (b.bottom - b.y) * p; b.y = y; b.heights = [v * p for v in b.heights]; y = b.bottom
 
 
 def read(image, k):
@@ -379,7 +377,7 @@ def read(image, k):
     for x, y, w, h, n in _comps(left):  # round dots before a line are list marks
         if 1.8 * k < w < 7 * k and .7 < w / h < 1.4 and n > .6 * w * h:
             mate = min((v for v in ws if 3 < v[1] - (x + w) / k < 32 and v[2] < (y + h / 2) / k < v[2] + v[4]), key=lambda v: v[1], default=None)
-            if mate and not any(v is not mate and v[6] == mate[6] and v[1] < mate[1] for v in ws): ws.append(("•", x / k, mate[2], w / k, mate[4], 99, mate[6]))
+            if mate and not any(t.bbox[1] < mate[2] < t.bbox[3] for t in tabs) and not any(v is not mate and v[6] == mate[6] and v[1] < mate[1] for v in ws): ws.append(("•", x / k, mate[2], w / k, mate[4], 99, mate[6]))
     ws.sort(key=lambda w: (str(w[6]), w[1])) if any(w[0] == "•" for w in ws) else None
     own = _grow(left | tint, 4 * k) & ~drawn  # a cut-out shows everything in its place but the words and lines that are typed
     for w in ws: own[max(0, int((w[2] - 3) * k)):int((w[2] + w[4] + 3) * k), max(0, int((w[1] - 3) * k)):int((w[1] + w[3] + 3) * k)] = False
@@ -389,7 +387,7 @@ def read(image, k):
     if not ws: return [], [], 0
     marks = _joined(marks, 6 * k)
     art = sum((m[2] - m[0]) * (m[3] - m[1]) for m in marks + photos) / ink.size
-    if art > .35 and (len(ws) < 40 or len(ws) < 60 and st.mean(w[5] for w in ws) < 88): return [_photo(np.asarray(image.convert("RGB")), (0, 0, ink.shape[1], ink.shape[0]), k)], ws, 99  # words on artwork that cannot be read well: show the page itself
+    if art > .22 and len(ws) < 25 or art > .35 and (len(ws) < 40 or len(ws) < 60 and st.mean(w[5] for w in ws) < 88): return [_photo(np.asarray(image.convert("RGB")), (0, 0, ink.shape[1], ink.shape[0]), k)], ws, 99  # words on artwork that cannot be read well: show the page itself
     for x, y, w in leaders:
         mate = min((v for v in ws if v[0][0] != "." and v[2] + .5 * v[4] < y < v[2] + 1.25 * v[4]), key=lambda v: max(v[1] - x - w, x - v[1] - v[3]), default=None)
         top, h, line = (mate[2], mate[4], mate[6]) if mate else (y - tall, tall, ("dots", y)); ws.append(("." * max(5, int(w / 3.2)), x, top, w, h, 99, line))
@@ -430,7 +428,7 @@ def read(image, k):
             for n, w in enumerate(q):
                 bold = fat or heavy[n] and (n and heavy[n - 1] or n + 1 < len(q) and heavy[n + 1])  # one thick word alone is noise
                 box = slice(int(w[2] * k), int((w[2] + w[4]) * k)), slice(int(w[1] * k), int((w[1] + w[3]) * k)); tone = np.median(a[box][ink[box]], 0) if ink[box].any() else (0,) * 3
-                spans.append(layout.Span(w[0] + (" " if n < len(q) - 1 else ""), size, bool(bold), underline=allund or line[n], color=_tone(tone) if np.ptp(tone) > 70 or min(tone) > 180 else None, hindi=bool(re.search("[\u0900-\u097f]", w[0])), unsure=w[5] < (55 if re.search(r"\d", w[0]) else 35)))
+                spans.append(layout.Span(w[0] + (" " if n < len(q) - 1 else ""), size, bool(bold), underline=allund or line[n], color=_tone(tone) if np.ptp(tone) > 70 or min(tone) > 180 else None, hindi=bool(re.search("[\u0900-\u097f]", w[0])), unsure=w[5] < (60 if re.search(r"\d", w[0]) else 35)))
             segs.append(layout.Seg(q[0][1], q[-1][1] + q[-1][3], y, size, spans))
     segs.sort(key=lambda s: s.y); _serials(segs); rules = [(x / k, (x + w) / k, y / k) for x, y, w, _ in flat if w > .3 * W and not any(s.x0 < (x + w / 2) / k < s.x1 and -2 < y / k - s.y < .5 * s.size and w / k < 1.3 * (s.x1 - s.x0) for s in segs)]; out = []; free = segs
     for t in tabs:
