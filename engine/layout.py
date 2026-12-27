@@ -44,7 +44,7 @@ class Line:
 
 @dataclass
 class Para:
-    lines: list; align: str = "left"; left: float = 0; right: float = 0; first: float = 0; before: float = 0; pitch: float = 0; rule: str = ""; tabs: list = field(default_factory=list); y: float = 0
+    lines: list; align: str = "left"; left: float = 0; right: float = 0; first: float = 0; before: float = 0; pitch: float = 0; rule: str = ""; tabs: list = field(default_factory=list); y: float = 0; exact: bool = False  # exact: keep the line height whatever the font asks for
 
 
 @dataclass

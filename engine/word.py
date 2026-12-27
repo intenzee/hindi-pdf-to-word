@@ -37,7 +37,7 @@ def _run(p, s):
 
 def _para(p, b):
     f = p.paragraph_format; f.space_after = Pt(0); f.space_before = Pt(round(max(0, b.before), 1))
-    f.line_spacing_rule = LS.EXACTLY if len(b.lines) > 1 and b.pitch >= 1.2 * max(s.size for s in b.lines[0].segs[0].spans) else LS.AT_LEAST; f.line_spacing = Pt(round(b.pitch, 1)); f.widow_control = False
+    f.line_spacing_rule = LS.EXACTLY if b.exact or len(b.lines) > 1 and b.pitch >= 1.2 * max(s.size for s in b.lines[0].segs[0].spans) else LS.AT_LEAST; f.line_spacing = Pt(round(b.pitch, 1)); f.widow_control = False
     f.alignment = {"left": AL.LEFT, "center": AL.CENTER, "right": AL.RIGHT, "justify": AL.JUSTIFY}[b.align]
     if b.left: f.left_indent = Pt(b.left)
     if b.right: f.right_indent = Pt(b.right)

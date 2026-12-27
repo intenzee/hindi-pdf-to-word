@@ -121,7 +121,7 @@ def _sane(ws, tall, sure=25):
     rows = {}
     for w in ws: rows.setdefault(w[6], []).append(w)
     solid = {n for n, r in rows.items() if any(w[5] > 70 and (len(w[0]) > 2 or w[0].isdigit()) for w in r) or st.mean(w[5] for w in r) > 60}
-    return [w for w in ws if w[6] in solid and w[5] >= sure and not (w[4] > 1.9 * tall and w[5] < 75) and (re.search(r"\w|[\u0900-\u097f]", w[0]) or w[5] >= 60)]
+    return [w for w in ws if w[6] in solid and (w[5] >= sure or sure < 60 and len(w[0]) > 3 and re.search(r"\w{2}", w[0])) and not (w[4] > 1.9 * tall and w[5] < 75) and (re.search(r"\w|[\u0900-\u097f]", w[0]) or w[5] >= 60)]
 
 
 def _second(ws, text, k):
@@ -193,16 +193,19 @@ def read(image, k):
     fit = lambda r: max(6, min(40, (r[-1][1] + r[-1][3] - r[0][1]) / max(.5, _wide(" ".join(w[0] for w in r)))))
     long = [fit(r) for r in rows.values() if len(r) > 4] or [fit(r) for r in rows.values()]; body = round(st.median(long) * 2) / 2; segs = []
     flat = [b for b in hs if not any(t.bbox[0] - 3 <= b[0] / k and (b[0] + b[2]) / k <= t.bbox[2] + 3 and t.bbox[1] - 3 <= b[1] / k <= t.bbox[3] + 3 for t in tabs)]
+    lo, hi = min(w[1] for w in ws), max(w[1] + w[3] for w in ws)
     for (home, _), r in rows.items():
         r.sort(key=lambda w: w[1]); h = st.median(w[4] for w in r); n = len(" ".join(w[0] for w in r)); size = body if h < 1.25 * tall else round(min(fit(r), body * h / tall * 1.15)) if n > 5 else round(body * h / tall); y = st.median(w[2] + w[4] for w in r) - size * .2; parts = [[r[0]]]
-        for p, w in zip(r, r[1:]): parts.append([w]) if w[1] - p[1] - p[3] > 2.2 * size else parts[-1].append(w)
+        full = home < 0 and r[0][1] < lo + 6 * size and r[-1][1] + r[-1][3] > hi - 2 * size  # a justified line has wide gaps, but it is one line
+        for p, w in zip(r, r[1:]): parts.append([w]) if w[1] - p[1] - p[3] > (4 if full and sum(len(v[0]) for v in parts[-1]) > 5 else 2.2) * size else parts[-1].append(w)
         if home >= 0: size = max(6, min(size, int(2 * (cells[home][2] - cells[home][0] - 8) / max(_wide(" ".join(w[0] for w in q)) for q in parts)) / 2))  # a cell's line must fit the cell
         for q in parts:
-            fat = st.median(thick[id(w)] for w in q) > 1.22 * usual; spans = []
+            fat = st.median(thick[id(w)] for w in q) > 1.22 * usual; heavy = [thick[id(w)] > 1.2 * usual and len(w[0]) > 1 for w in q]; spans = []
+            line = [any(x / k < w[1] + w[3] / 2 < (x + l) / k and -2 < yy / k - y < .5 * size for x, yy, l, _ in flat) for w in q]; allund = sum(line) >= .5 * len(q)
             for n, w in enumerate(q):
-                und = any(x / k < w[1] + w[3] / 2 < (x + l) / k and -2 < yy / k - y < .5 * size for x, yy, l, _ in flat)
+                bold = fat or heavy[n] and (n and heavy[n - 1] or n + 1 < len(q) and heavy[n + 1])  # one thick word alone is noise
                 box = slice(int(w[2] * k), int((w[2] + w[4]) * k)), slice(int(w[1] * k), int((w[1] + w[3]) * k)); tone = np.median(a[box][ink[box]], 0) if ink[box].any() else (0,) * 3
-                spans.append(layout.Span(w[0] + (" " if n < len(q) - 1 else ""), size, fat, underline=und, color=_tone(tone) if np.ptp(tone) > 70 or min(tone) > 180 else None, hindi=bool(re.search("[\u0900-\u097f]", w[0])), unsure=w[5] < (55 if re.search(r"\d", w[0]) else 35)))
+                spans.append(layout.Span(w[0] + (" " if n < len(q) - 1 else ""), size, bool(bold), underline=allund or line[n], color=_tone(tone) if np.ptp(tone) > 70 or min(tone) > 180 else None, hindi=bool(re.search("[\u0900-\u097f]", w[0])), unsure=w[5] < (55 if re.search(r"\d", w[0]) else 35)))
             segs.append(layout.Seg(q[0][1], q[-1][1] + q[-1][3], y, size, spans))
     out = []; free = segs
     for t in tabs:
@@ -213,5 +216,11 @@ def read(image, k):
     if free:
         x0 = min(s.x0 for s in free); x1 = max(s.x1 for s in free)
         for p, q in zip(edges[::2], edges[1::2]): out += layout.blocks([s for s in free if p <= s.y - s.size * .3 < q], [], (x0, p, x1, q), edges=(x0, x1))
+    for p in [b for b in out if isinstance(b, layout.Para)]: p.exact = True; p.pitch = max(p.pitch, 1.2 * p.lines[0].size)
+    for t in [b for b in out if isinstance(b, layout.Table)]:
+        for i, row in enumerate(t.rows):
+            for c in [c for c in row if c and c[0]]:  # text must not make its row taller than it was
+                room = sum(t.heights[i:i + c[2]]) / sum(len(p.lines) for p in c[0])
+                for p in c[0]: p.exact = True; p.pitch = max(1.08 * p.lines[0].size, min(p.pitch, room))
     out.sort(key=lambda b: b.y)
     return shots[:20] + [_photo(a, m, k, own) for m in marks[:20]] + out, ws, st.mean(w[5] for w in ws)
