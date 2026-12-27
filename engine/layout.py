@@ -108,7 +108,8 @@ def fonts_of(pages):
             if len(wide[f][t]) < 5: wide[f][t].append(w)
             if len(runs[f]) < 4000: runs[f].append((t, c["x0"] / (c["size"] or 1), c["x1"] / (c["size"] or 1), round(c["top"]), c.get("upright", True)))
             prev = c
-    k = Fonts(); joined = {f: "".join(t) for f, t in text.items()}
+    k = Fonts(); k.boxes = {f for f, t in text.items() if len({x for x in t if x.strip()}) == 1}  # fonts used for one shape only: a box to tick
+    joined = {f: "".join(t) for f, t in text.items()}
     for f, t in joined.items(): k[f] = legacy.font_kind(f, t)
     if "legacy" in k.values():
         for f, t in joined.items():
@@ -372,10 +373,11 @@ _SIGNS = {  # letters of picture fonts, by code
     "rupee": {0x60: "₹"}}
 
 
-def _sign(c):
+def _sign(c, boxes=()):
     fn = c["fontname"].lower(); t = c["text"]; o = ord(t[0]) if t else 0
     for k, m in _SIGNS.items():
         if k in fn: return m.get(o - 0xF000 if 0xF020 <= o <= 0xF0FF else o, "•" if o >= 0xF000 else t)
+    if t.startswith("(cid:"): return "☐" if .5 < (c["x1"] - c["x0"]) / c["size"] < 1.4 and c["fontname"] in boxes else ""  # a shape without a letter
     return "•" if 0xE000 <= o <= 0xF8FF else t
 
 
@@ -390,9 +392,10 @@ def _runs(chars, kinds):
         if not c["text"] or c["size"] <= 1: continue
         y, space = c["_y"], c["text"].isspace()
         if not space:
-            twin = next((q for d in (0, 1, -1) if (q := seen.get((c["text"], round(c["x0"]) + d, round(y)))) and abs(q["x0"] - c["x0"]) < .9), None)
+            z = c["size"]; a, b = int(c["x0"] / 3), int(y / 3)
+            twin = next((q for i in (a, a - 1, a + 1) for j in (b, b - 1, b + 1) for q in seen.get((c["text"], i, j), ()) if abs(q["x0"] - c["x0"]) < max(.9, .1 * z) and abs(q["_y"] - y) < max(.6, .12 * z)), None)
             if twin: twin["_bold"] = True; continue  # drawn twice to look bold
-            seen[c["text"], round(c["x0"]), round(y)] = c
+            seen.setdefault((c["text"], a, b), []).append(c)
         wide = not space and ink is not None and blanks and c["x0"] - ink["x1"] > (2.2 if blanks >= 3 else 3.2) * c["size"] and "courier" not in c["fontname"].lower()  # a column made with the space bar
         if space: blanks += 1
         else: ink, blanks = c, 0
@@ -414,7 +417,7 @@ def _spans(chars, kinds, rules=(), links=()):
     """Turn a run of PDF letters into styled Word text. Old-font letters are converted together, so a style change in mid-word does no harm."""
     items, prev, swaps = [], None, getattr(kinds, "swap", {})
     for c in chars:
-        leg = kinds.get(c["fontname"]) == "legacy"; t = swaps.get(c["fontname"], {}).get(c["text"], c["text"]) if leg else _sign(c)
+        leg = kinds.get(c["fontname"]) == "legacy"; t = swaps.get(c["fontname"], {}).get(c["text"], c["text"]) if leg else _sign(c, getattr(kinds, "boxes", ()))
         if t.isspace(): t = " "
         if prev is not None and c["x0"] - prev["x1"] > c["size"] * .22 and not prev["text"].isspace() and t != " ": items.append((leg, " ", prev))
         items.append((leg, t, c)); prev = c
@@ -861,10 +864,12 @@ def page_blocks(page, kinds, render=None, chars=None):
     baselines(page); W, H = float(page.width), float(page.height); read = chars is not None
     chars = list(page.chars if chars is None else chars); turned = [c for c in chars if not c.get("upright", True)]
     seen = [c for c in chars if c.get("upright", True) and -1 < (c["x0"] + c["x1"]) / 2 < W + 1 and -1 < c["_y"] < H + 6]
+    shown = [m for m in page.images if (m["x1"] - m["x0"]) * (m["bottom"] - m["top"]) > .15 * W * H]
     if any(c.get("render_mode") == 3 for c in seen) and sum(c.get("render_mode") != 3 for c in seen) > 30: seen = [c for c in seen if c.get("render_mode") != 3]
     if not read and any((m["x1"] - m["x0"]) * (m["bottom"] - m["top"]) > .6 * W * H for m in page.images) and len({round(c["size"], 1) for c in seen}) > 12: _calm(seen); seen = [c for c in seen if "_drop" not in c]
     k = ink(page) if len(page.rects) + len(page.lines) + len(page.curves) < 60000 else Ink([], [], [], [])
     k.h = [b for b in k.h if b[1] > 0 and b[0] < W and 0 <= b[2] <= H]; k.v = [b for b in k.v if b[1] > 0 and b[0] < H and 0 <= b[2] <= W]
+    k.fills = [f for f in k.fills if not any(m["x0"] - 1 <= f[0] and f[2] <= m["x1"] + 1 and m["top"] - 1 <= f[1] and f[3] <= m["bottom"] + 1 for m in shown)]  # colour that is part of a picture
     on = lambda c, b: b[0] <= c["x0"] + 1 and c["x1"] <= b[2] + 2 and b[1] <= c["_y"] - 1 <= b[3]; plain = []
     for c in seen:  # white letters show only on a dark ground; on bare paper nobody ever saw them
         if _color(c.get("non_stroking_color")) == WHITE and not c["text"].isspace():

@@ -52,7 +52,7 @@ def _rows_needed(b, width, k100=100):
 
 def _plan(b, width):
     """Pick the paragraph's line height, and squeeze it a little if it would need more lines than the original had."""
-    ss = _spans(b); nat = max(map(_tall, ss)); b.squeeze = 0
+    ss = _spans(b); body = [s for s in ss if len(s.text) > 3] or ss; nat = max(map(_tall, body if len(b.lines) > 1 else ss)); b.squeeze = 0  # a big first letter does not set the line height
     if b.left > 0 and not b.first and all(len(l.segs) == 1 for l in b.lines):  # an indent never makes a short line wrap
         long = max(sum(metrics.width(s.text, _face(s), s.bold) * _size(s) for s in l.segs[0].spans) for l in b.lines)
         if long < width: b.left = min(b.left, width - long - .5)
@@ -66,7 +66,7 @@ def _plan(b, width):
                 for s in ss: s.size = _size(s) - .5
                 n = _rows_needed(b, width, 96); b.squeeze = 96
                 if n <= had: break
-            nat = max(map(_tall, ss))
+            nat = max(map(_tall, body if len(b.lines) > 1 else ss))
     b.risk = max(0, _rows_needed(b, width, (b.squeeze or 100) + 1.5) - n)  # lines a small difference in fonts would add
     b.n = n; b.exact = b.pitch < nat - .2
     if b.exact: b.pitch = max(b.pitch, .92 * nat if had == 1 else .84 * nat)
@@ -193,7 +193,7 @@ def _padding(b):
 def _cell_pad(b, cell, j):
     """Words that nearly touch the lines need a cell with less space inside."""
     x0 = b.x0 + sum(b.widths[:j]); x1 = x0 + sum(b.widths[j:j + cell[1]]); ls = [l for p in cell[0] if isinstance(p, Para) for l in p.lines]
-    word = max((metrics.width(w, _face(s), s.bold) * _size(s) for l in ls for g in l.segs for s in g.spans for w in s.text.split()), default=0)
+    word = max((metrics.width(w, _face(s), s.bold) * _size(s) * (1.06 if s.hindi and w.isdigit() else 1) for l in ls for g in l.segs for s in g.spans for w in s.text.split()), default=0)
     return b.pad if not ls else max(0, min(b.pad, (x1 - x0 - 1.03 * word) / 2 - 1.2)) if not b.borders else max(0, min([b.pad, (x1 - x0 - 1.03 * word) / 2 - 1.2] + [min(l.x0 - x0, x1 - l.x1) - .8 for l in ls]))
 
 
