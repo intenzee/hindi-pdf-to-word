@@ -57,3 +57,11 @@ def test_reads_from_picture(name, has):
 def test_keeps_every_date():
     t = "\n".join(p.text for p in _doc("court.pdf")[1].paragraphs)
     for n in "25.5.1974 14.1.1980 8.4.1982 17.2.1984 1908 23.3.1984 30.3.1984 3.4.1984 24/1984 21.8.1984 17464/1984".split(): assert n in t, n
+
+
+def test_signs_typed_out_of_order_or_twice():
+    from engine.legacy import to_unicode, variant
+    for old, new in (("lfoZl", "सर्विस"), ("dkfrZd", "कार्तिक"), ("fufeZr", "निर्मित"), ("LiksV~Zl", "स्पोर्ट्स"), ("vH;fFkZ;kssa", "अभ्यर्थियों"), ("[qkysxk", "खुलेगा"),
+                     ("o\"kksZsZa", "वर्षों"), ("flapkbZZ", "सिंचाई"), ("dsk", "को"), ("izzeq[k", "प्रमुख")): assert to_unicode(old) == new
+    # PDF makers disagree on the curly quotes: the width of the shape tells श from ष
+    assert variant({"u": .492, "\u2019": .371})["\u2019"] == "'" and variant({"u": .492, "\u2019": .229})["\u2019"] == '"'

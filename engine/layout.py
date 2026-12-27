@@ -235,7 +235,7 @@ def grids(k, W, H):
     if len(tall) >= 2 and len(long) >= 2:
         l, r = min(b[2] for b in tall), max(b[2] for b in tall); t, d = min(b[2] for b in long), max(b[2] for b in long)
         if r - l > .72 * W and d - t > .72 * H and all(any(abs(b[2] - e) < 4 for b in g) for g, e in ((tall, l), (tall, r), (long, t), (long, d))) and min(l, W - r) < .1 * W and min(t, H - d) < .1 * H and not _inside_lines(k, l, r, t, d):
-            frame = True
+            frame = (l, t, W - r, H - d, max(b[3] for b in tall))
             k.v = [b for b in k.v if not (far(b, H) and (b[2] < l + 9 or b[2] > r - 9))]; k.h = [b for b in k.h if not (far(b, W) and (b[2] < t + 9 or b[2] > d - 9))]
     n = len(k.h); up = list(range(n + len(k.v)))
     def find(i):
@@ -578,6 +578,11 @@ def _paras(lines, left, right, ctx, depth=0):
 
 def _signature(ps, left, right):
     """A few lines centred over each other but away from the middle of the page: a signature block."""
+    for a, b in zip(ps, ps[1:]):  # lines that begin under each other are set from the left, even if their ends meet as well
+        if a.align == b.align == "right" and len(a.lines) == len(b.lines) == 1 and abs(a.lines[0].x0 - b.lines[0].x0) < 1.5:
+            for p in (a, b): p.left = p.lines[0].x0 - left; p.right = 0; p._l = True
+    for p in ps:
+        if getattr(p, "_l", False): p.align = "left"
     i = 0; width = right - left
     one = lambda p: len(p.lines) == 1 and len(p.lines[0].segs) == 1 and p.align in ("left", "right") and p.lines[0].x1 - p.lines[0].x0 < .5 * width
     while i < len(ps):
@@ -638,7 +643,7 @@ def _hang(line, x):
 
 def _level(ls):
     """One size for a paragraph, unless a few words clearly differ. Hidden text behind scans gives every word its own size."""
-    ss = [s for l in ls for g in l.segs for s in g.spans if s.text.strip() and not s.sup]
+    ss = [s for l in ls for g in l.segs for s in g.spans if s.text.strip() and not s.sup and s.text.strip("☐")]
     if not ss: return
     c = Counter()
     for s in ss: c[s.size] += len(s.text.strip())

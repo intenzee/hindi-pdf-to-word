@@ -405,7 +405,7 @@ def build(pages) -> bytes:
             _smaller(bs); used = _stack(bs, width, top) + _risk(bs)
             if used > room: _shrink(bs, used - room)
         look = lambda ps: "".join(_band_xml(b, out, g, no, slots) for b in ps); h, f = look(head), look(foot)
-        key = dict(W=W, H=H, L=g["L"], R=g["R"], border=bool(g["border"]), head=h, foot=f, hy=max(8, min((b.top for b in head), default=8)) if head else 6, fy=max(8, H - max(b.end for b in foot)) if foot else 6, floor=floor, top=top)
+        key = dict(W=W, H=H, L=g["L"], R=g["R"], border=_frame(g["border"]), head=h, foot=f, hy=max(8, min((b.top for b in head), default=8)) if head else 6, fy=max(8, H - max(b.end for b in foot)) if foot else 6, floor=floor, top=top)
         got = _emit(bs, out, g["L"], g["R"])
         joins = last and all(abs(key[k] - last[k]) < 3 for k in ("W", "H", "L", "R", "hy", "fy")) and all(key[k] == last[k] for k in ("border", "head", "foot"))
         if joins and got:
@@ -500,11 +500,17 @@ def _columns(c, out):
     return got
 
 
+def _frame(b):
+    """Border round the page: how far each side is from the edge of the paper (Word allows 31 points), and its weight."""
+    if not b: return None
+    l, t, r, d, w = b if isinstance(b, tuple) else (20, 20, 20, 20, 1.5); return tuple(min(31, max(0, round(v - w / 2))) for v in (t, l, d, r)), min(48, max(4, round(w * 8)))
+
+
 def _sect(s, kind, start, rids):
     cols = '<w:cols w:space="720"/>'
     if s.get("cols"):
         xs = s["cols"].xs; one = "".join(f'<w:col w:w="{tw(b - a)}" w:space="{tw(xs[i + 1][0] - b) if i + 1 < len(xs) else 0}"/>' for i, (a, b) in enumerate(xs)); cols = f'<w:cols w:num="{len(xs)}" w:space="360" w:equalWidth="0">{one}</w:cols>'
-    edge = "".join(f'<w:{e} w:val="single" w:sz="12" w:space="20" w:color="auto"/>' for e in _SIDES)
+    edge = "".join(f'<w:{e} w:val="single" w:sz="{s["border"][1]}" w:space="{v}" w:color="auto"/>' for e, v in zip(_SIDES, s["border"][0])) if s["border"] else ""
     land = ' w:orient="landscape"' if s["W"] > s["H"] else ""
     return (f'<w:sectPr>{rids}<w:type w:val="{kind}"/><w:pgSz w:w="{tw(s["W"])}" w:h="{tw(s["H"])}"{land}/><w:pgMar w:top="{tw(s["top"])}" w:right="{tw(s["W"] - s["R"])}" w:bottom="{tw(s["H"] - s["floor"])}" w:left="{tw(s["L"])}" w:header="{tw(s["hy"])}" w:footer="{tw(s["fy"])}" w:gutter="0"/>'
             + (f'<w:pgBorders w:offsetFrom="page">{edge}</w:pgBorders>' if s["border"] else "") + (f'<w:pgNumType w:start="{start}"/>' if start is not None else "") + cols + "</w:sectPr>")

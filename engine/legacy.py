@@ -24,7 +24,7 @@ MAP = {}
 for _part in _TABLE.replace("\n", "|").split("|"):
     _k, _v = _part.split(" ", 1)
     MAP[_k] = _v.replace("I", I)
-MAP.update({"|": "द्य", "f": I, "Z": REPH, "±": REPH + "ं", "Æ": "र्" + I, "Ç": IM, "É": "र्" + IM, "Ê": "ी" + REPH, "\xa0": " ", "\xad": ".", "\ue004": ".", "\ue010": "ध", "\ue011k": "त्र", "\ue011": "त्र्"})
+MAP.update({"|": "द्य", "f": I, "Z": REPH, "±": REPH + "ं", "Æ": "र्" + I, "Ç": IM, "É": "र्" + IM, "Ê": "ी" + REPH, "\xa0": " ", "\xad": ".", "\ue004": ".", "\ue005": "", "\ue010": "ध", "\ue011k": "त्र", "\ue011": "त्र्"})
 # "f" + "=k" is त्रि, while a bare "=k" is त्रा
 _KEYS = re.compile("|".join(sorted(map(re.escape, MAP), key=len, reverse=True)))
 
@@ -33,10 +33,11 @@ _CL = f"(?:{_C}\u094d)*{_C}"
 _SIGN = "[\u093e-\u094c\u0901\u0902\u0945]"
 _SWAPS = [re.compile(p) for p in (
     f"([{I}{IM}])({_CL})",            # the sign ि is typed before its letter
-    f"({_CL}{_SIGN}*)({REPH})",       # and र् after it
+    f"({_CL}[\u093e-\u094c\u0901\u0902\u0945{I}{IM}]*\u094d?)({REPH})",       # and र् after it
     "([\u0901\u0902])([\u093e-\u094c])",  # dot typed before the vowel sign
     "([\u093e-\u094c\u0901\u0902]+)(\u093c)", "([\u0941-\u0948])(\u094d\u0930)")]
-_FIX = [("आॅ", "ऑ"), ("ाॅ", "ॉ"), ("अो", "ओ"), ("अौ", "औ"), ("अा", "आ"), ("ाे", "ो"), ("ाै", "ौ"), ("एे", "ऐ"), ("इर्", "ई"), ("र््र", "र्र")]
+_FIX = [("आॅ", "ऑ"), ("ाॅ", "ॉ"), ("ॉॅ", "ॉ"), ("अो", "ओ"), ("अौ", "औ"), ("अा", "आ"), ("ाे", "ो"), ("ाै", "ौ"), ("एे", "ऐ"), ("इर्", "ई"), ("र््र", "र्र"), ("ेा", "ो"), ("ैा", "ौ"), ("ाा", "ा"), ("ॅा", "ॉ"), ("ोे", "ो"), ("ौै", "ौ"), ("[ेै]ै|ैे", "ै")]
+_HALF_LEG = re.compile("(?<=[\u0915-\u0939])\u094d([\u0941-\u0948\u0901\u0902]*)\u093e")  # a half letter + its upright, with a sign typed in between
 _TWICE = re.compile("([\u0901\u0902\u0941-\u094d\u093c])\\1+")
 # ":" and visarga share a key. Mid-word it is visarga; at a word's end only in words like these.
 _VISARGA = re.compile("(?:^|[^\u0900-\u097f])(?:अत|प्रात|पुन|प्राय|क्रमश|स्वत|अंतत|अन्तत|मुख्यत|सामान्यत|विशेषत|पूर्णत|मूलत|संभवत|सम्भवत|अंशत|वस्तुत|अक्षरश|छ|नम|साधारणत|आंशिकत|फलत|शब्दश|कोटिश|शतश|शान्ति|शांति|अन्त|अंत|तप|दु|नि)$")
@@ -56,11 +57,13 @@ def convert(s: str):
     s = "".join(chr(ord(c) - 0xF000) if 0xF020 <= ord(c) <= 0xF0FF else c for c in s)  # symbol-encoded copies
     s = re.sub(r"(?<=[0-9])\.(?=[0-9\s]|$)", "\ue004", s)  # a real full stop after a number
     s = re.sub(r"(?<![^\s])\((?=[^\s()])([^()]{0,90}?)\)(?=[\s\]&A]|$)", lambda m: "¼" + m[1] + "½", s)  # fonts of this family that kept ordinary brackets
+    s = re.sub("(?<=Z)([sSkhaqw~]*)Z|(?<=([zª]))[zª]", lambda m: (m[1] or "") + "\ue005", s)  # a stroke typed twice looks like one
     s = re.sub("(?<=[A-Za-z~+])„(?=[A-Za-z<])", "–", s)
     t, ix = _splice(s, list(range(len(s))), _KEYS, lambda m: [(MAP[m[0]], [min(m.start() + i, m.end() - 1) for i in range(len(MAP[m[0]]))])])
     for rx in _SWAPS: t, ix = _splice(t, ix, rx, lambda m: [(m[2], ix[m.start(2):m.end(2)]), (m[1], ix[m.start(1):m.end(1)])])
     t, ix = _splice(t, ix, re.compile(f"[{I}{IM}{REPH}]"), lambda m: [({I: "ि", IM: "िं", REPH: "र्"}[m[0]], [ix[m.start()]] * (1 if m[0] == I else 2))])
     t, ix = _splice(t, ix, _TWICE, lambda m: [(m[1], [ix[m.start()]])])
+    t, ix = _splice(t, ix, _HALF_LEG, lambda m: [(m[1], ix[m.start(1):m.end(1)])])
     for a, b in _FIX: t, ix = _splice(t, ix, re.compile(a), lambda m: [(b, ix[m.start():m.start() + len(b)])])
     t = list(t)
     for i, ch in enumerate(t):
@@ -74,6 +77,9 @@ def variant(wide):
     if r("/") and r("/") > .9: out["/"] = "\ue010"  # a whole ध, not its half
     if r("=") and r("=") < .75: out["="] = "\ue011"  # half of त्र
     if r("(") and r(")") and r("(") > .5 and r(")") < .9: out.update({"(": "¼", ")": "½"})  # ordinary brackets
+    for q in "‘’“”'\"":  # some PDF makers name the keys ' and " the other way round; श is wide, ष narrow
+        w = wide.get(q, 0) / (n or .492)
+        if w and (q not in "'\"" or .35 < w < 1.1): out[q] = "ß" if w > 1.5 else "'" if w > .61 else '"'
     return out
 
 
