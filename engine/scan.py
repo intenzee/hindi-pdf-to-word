@@ -345,6 +345,18 @@ def _strike(left, ws, k):
     for w in ws: left[max(0, int((w[2] - 3) * k)):int((w[2] + w[4] + 3) * k), max(0, int((w[1] - 3) * k)):int((w[1] + w[3] + 3) * k)] = False
 
 
+def _cells_of(t): return [(i, c, sum(t.widths[j:j + c[1]]) - 7.5) for i, r in enumerate(t.rows) for j, c in enumerate(r) if c and c[0]]
+
+
+def _rows(t, p, f):
+    """Height each row will really take in Word once its text has wrapped"""
+    h = [v * p for v in t.heights]
+    for i, c, room in _cells_of(t):
+        need = 1.5 + sum(b.pitch * min(1, p + .06) * f * max(len(b.lines) if f == 1 else 1, int(np.ceil(1.08 * f * sum(_wide(l.text) * l.size for l in b.lines) / max(8, room)))) for b in c[0]); span = h[i:i + c[2]]
+        if need > sum(span): h[min(i + c[2], len(h)) - 1] += need - sum(span)
+    return h
+
+
 def _fit(bs, H, right):
     """Leave room for lines that wrap in Word, so one page stays one page: take it from the blank gaps, then the line spacing, then the type"""
     if not bs: return
@@ -354,8 +366,8 @@ def _fit(bs, H, right):
         room = max(60, right - min(l.x0 for l in b.lines)); last = b.lines[0].segs[-1]; tabbed = len(b.lines[0].segs) > 1
         if tabbed and len(b.lines) == 1: return 1 + (last.x0 + 1.06 * f * _wide("".join(s.text for s in last.spans)) * last.size > right + 20)
         return max(len(b.lines) if f == 1 else 1, int(np.ceil(1.05 * f * sum(_wide(l.text) * l.size for l in b.lines) / room)))
-    plans = [(1, 1, 1), (.75, 1, 1), (.5, 1, 1), (.5, .95, 1), (.35, .92, 1), (.3, .9, .96), (.2, .88, .92), (.15, .86, .88)]
-    def high(g, p, f): return [max(1.1 * z * f, b.pitch * p) * lines(b, f) if para(b) else (b.bottom - b.y) * (1.02 if p == 1 else 1.02 * p) for b, z in zip(bs, size)]
+    plans = [(1, 1, 1), (.75, 1, 1), (.5, 1, 1), (.5, .95, 1), (.35, .92, 1), (.3, .9, .96), (.2, .88, .92), (.15, .86, .88), (.1, .82, .84), (.1, .75, .78), (.1, .7, .7)]
+    def high(g, p, f): return [max(1.1 * z * f, b.pitch * p) * lines(b, f) if para(b) else sum(_rows(b, p, f)) + .6 * len(b.heights) + 2 if b.heights else (b.bottom - b.y) * p for b, z in zip(bs, size)]
     g, p, f = next((q for q in plans if top + sum(high(*q)) + sum(v * q[0] if v > 3 else v for v in gaps) < H - 34), plans[-1]); y = top
     for b, z, gap in zip(bs, size, [0] + [v * g if v > 3 else v for v in gaps]):
         y += gap
@@ -363,7 +375,14 @@ def _fit(bs, H, right):
             b.pitch = max(1.1 * z * f, b.pitch * p); b.y = y + .8 * b.pitch; y = end(b)
             if f < 1:
                 for s in [s for l in b.lines for v in l.segs for s in v.spans]: s.size *= f
-        else: b.bottom = y + (b.bottom - b.y) * p; b.y = y; b.heights = [v * p for v in b.heights]; y = b.bottom
+        else:
+            b.heights = _rows(b, p, f) if b.heights else b.heights; b.bottom = y + (sum(b.heights) if b.heights else (b.bottom - b.y) * p); b.y = y; y = b.bottom
+            for i, c, _ in _cells_of(b):
+                for q in c[0]:
+                    q.pitch *= min(1, p + .06) * f
+                    for s in [s for l in q.lines for v in l.segs for s in v.spans] if f < 1 else []: s.size *= f
+                at = b.y + sum(b.heights[:i]) + max(0, (sum(b.heights[i:i + c[2]]) - sum(q.pitch * len(q.lines) for q in c[0])) / 2)  # lines of a cell stay together
+                for q in c[0]: q.y = at + .8 * q.pitch; at += q.pitch * len(q.lines)
 
 
 def read(image, k):
@@ -466,7 +485,7 @@ def read(image, k):
         r.sort(key=lambda w: w[1]); h = st.median([w[4] for w in r if w[5] > 60 and len(w[0]) > 1] or [w[4] for w in r]); n = len(" ".join(w[0] for w in r)); size = max(6, round(2 * body * low / usual_high) / 2) if n > 5 and (low := st.median(high(w) for w in r)) < .74 * usual_high else body if h < 1.25 * tall else round(min(fit(r), body * h / tall * 1.15)) if n > 5 else round(body * h / tall) if h > 1.6 * tall and min(w[5] for w in r) > 80 else body; y = st.median(w[2] + w[4] for w in r) - size * .2; parts = [[r[0]]]
         full = home < 0 and r[0][1] < lo + 6 * size and r[-1][1] + r[-1][3] > hi - 2 * size  # a justified line has wide gaps, but it is one line
         for p, w in zip(r, r[1:]): parts.append([w]) if w[1] - p[1] - p[3] > (4 if full and sum(len(v[0]) for v in parts[-1]) > 5 else 2.2) * size else parts[-1].append(w)
-        if home >= 0: v = inn[next(n for n, t in enumerate(tabs) if cells[home] in t.cells)]; size = min(body, max(6, round(2 * body * st.median(v) / usual_high) / 2)) if v else body; size = max(6, .75 * size, min(size, int(2 * (cells[home][2] - cells[home][0] - 9) / 1.06 / max(_wide(" ".join(w[0] for w in q)) for q in parts)) / 2))  # a cell's line must fit the cell
+        if home >= 0: v = inn[next(n for n, t in enumerate(tabs) if cells[home] in t.cells)]; size = min(body, max(6, round(2 * body * st.median(v) / usual_high) / 2)) if v else body; size = max(6, .75 * size, min(size, int(2 * (cells[home][2] - cells[home][0] - 9) / 1.06 / max(_wide(" ".join(w[0] for w in q)) for q in parts)) / 2)); size = max(4.5, min(size, int(2 * (cells[home][2] - cells[home][0] - 8.5) / 1.06 / max(_wide(w[0]) for w in r)) / 2))  # a cell's line must fit the cell
         if home < 0 and n > 5: size = max(6, min(size, max(body if h < 1.25 * tall else 6, int(2 * (hi + 4 - r[0][1]) / _wide(" ".join(w[0] for w in r)) / 1.03) / 2)))
         for q in parts:
             fat = st.median(thick[id(w)] for w in q) > 1.22 * usual; heavy = [thick[id(w)] > 1.25 * max(usual, st.median(thick[id(v)] for v in q) if len(q) < 4 else sorted(thick[id(v)] for v in q)[len(q) // 3]) and len(w[0]) > 1 for w in q]; spans = []
