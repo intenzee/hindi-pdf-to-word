@@ -21,7 +21,7 @@
         const i = JSON.parse(r.headers.get('X-Report')); link = URL.createObjectURL(await r.blob());
         clearTimeout(slow); work.hidden = true; show(W.done);
         const add = t => { const li = document.createElement('li'); li.textContent = t; notes.append(li); };
-        if (i.fixed) add(say(W.fixed, { n: i.fixed, p: i.pages })); if (i.read.length) add(say(W.read, { l: i.read.join(', ') })); if (!i.fixed && !i.read.length) add(W.plain);
+        if (i.fixed) add(say(W.fixed, { n: i.fixed, p: i.pages })); if (i.read.length) add(say(W.read, { l: i.read.join(', ') })); if (i.mended.length) add(say(W.mended, { l: i.mended.join(', ') })); if (!i.fixed && !i.read.length && !i.mended.length) add(W.plain);
         const kept = i.warnings.flatMap(w => w.pages).sort((a, b) => a - b); if (kept.length) add(say(W.kept, { l: kept.join(', ') }));
         save.href = link; save.download = f.name.replace(/\.pdf$/i, '') + '.docx'; save.textContent = W.save; save.hidden = again.hidden = false; save.focus(); count(i.left);
       } catch { fail('network'); } finally { running = false; clearTimeout(slow); }

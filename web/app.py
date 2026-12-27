@@ -129,7 +129,7 @@ async def convert(req: Request, file: UploadFile):
     base = re.sub(r"\.pdf$", "", pathlib.PurePath(file.filename or "document.pdf").name, flags=re.I)[:80] or "document"
     r = StreamingResponse((doc[i:i + 65536] for i in range(0, len(doc), 65536)), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")  # in pieces: some hosts cap the size of an answer sent whole
     r.headers["Content-Disposition"] = "attachment; filename=\"converted.docx\"; filename*=UTF-8''" + urllib.parse.quote(base + ".docx")
-    r.headers["X-Report"] = json.dumps({"pages": info["pages"], "fixed": info["fixed"], "read": info["read"], "warnings": info["warnings"], "left": quota.left(vid, ip)})
+    r.headers["X-Report"] = json.dumps({"pages": info["pages"], "fixed": info["fixed"], "read": info["read"], "mended": info["mended"], "warnings": info["warnings"], "left": quota.left(vid, ip)})
     remember(r, vid, quota.note(vid)); return r
 
 

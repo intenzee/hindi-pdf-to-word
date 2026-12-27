@@ -16,7 +16,7 @@ class CannotConvert(Exception):
 
 @dataclass
 class Result:
-    docx: bytes; pages: int; fixed_pages: int; read_pages: list = field(default_factory=list); warnings: list = field(default_factory=list)
+    docx: bytes; pages: int; fixed_pages: int; read_pages: list = field(default_factory=list); warnings: list = field(default_factory=list); mended: list = field(default_factory=list)  # mended: typed pages whose hidden letters were wrong
 
 
 def convert(data: bytes, max_pages: int = 50) -> Result:
@@ -51,7 +51,7 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             a, b = (set(re.findall("[\u0900-\u0963]{2,}", t)) for t in (" ".join(w[0] for w in words), text))
             if sure > 70 and len(a) > 30 and len(a & b) / len(a) < .7: hurt += [p for p, _ in odd]
         picture = set(scans); shrink = lambda p: max(img[p - 1].get_size()) / 842 if p in picture and max(img[p - 1].get_size()) > 1200 else 1
-        bad = sorted(scans + old + hurt); seen, made, turns, slow, whole = {}, {}, {}, [], []  # whole: artwork shown as it is, its words not typed
+        bad = sorted(scans + old + hurt); seen, made, turns, slow, whole, mended = {}, {}, {}, [], [], ()  # whole: artwork shown as it is, its words not typed
         half = [p for p in half if p not in bad][:max(0, OCR_PAGES - len(bad))]
         if (bad or half) and ocr.ready():
             ocr.start(); first = bad[:OCR_PAGES]; drawn = [p for p in first if p in picture or scan.covered(pdf.pages[p - 1]) > .6] + half; typed = [p for p in first if p not in drawn]; lock = Lock()
@@ -112,4 +112,4 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             ys = [b.y - (b.pitch if isinstance(b, layout.Para) else 0) for b in bs if not getattr(b, "floating", False)]
             out.append(dict(width=W, height=H, blocks=bs, border=border, left=max(14, left), right=min(W - 14, max(right, left + 100)), top=max(14, min(ys, default=50)), bottom=max([H - 50] + [b.y + b.pitch * len(b.lines) if isinstance(b, layout.Para) else b.bottom for b in bs if not getattr(b, "floating", False)])))
         if whole: warn.append(dict(code="scan", pages=whole))
-        return Result(word.build(out), n, fixed, sorted((set(seen) | set(made)) - set(whole)), warn)
+        return Result(word.build(out), n, fixed, sorted((set(seen) | set(made)) - set(whole)), warn, sorted(mended))

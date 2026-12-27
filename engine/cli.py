@@ -13,7 +13,7 @@ def main():
     doc = b""
     try:
         r = convert(sys.stdin.buffer.read(), int(sys.argv[1]) if len(sys.argv) > 1 else 50)
-        info, doc = dict(ok=True, pages=r.pages, fixed=r.fixed_pages, read=r.read_pages, warnings=r.warnings), r.docx
+        info, doc = dict(ok=True, pages=r.pages, fixed=r.fixed_pages, read=r.read_pages, mended=r.mended, warnings=r.warnings), r.docx
     except CannotConvert as e: info = dict(ok=False, code=e.code, **e.info)
     except MemoryError: info = dict(ok=False, code="too_big")
     except Exception as e: info = dict(ok=False, code="failed", kind=type(e).__name__)
