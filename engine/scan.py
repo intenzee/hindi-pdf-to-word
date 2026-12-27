@@ -106,14 +106,19 @@ def _tables(hs, vs, shape, k):
         inn = lambda q: [b for b in q if X <= b[0] < X + W and Y <= b[1] < Y + H]
         h, v = inn(hs), inn(vs); met = lambda b: sum(q[0] - 12 * k <= b[0] <= q[0] + q[2] + 12 * k and b[1] - 6 * k < q[1] < b[1] + b[3] + 6 * k for q in h)
         v = [b for b in v if met(b) + (b[3] > 60 * k) >= 2]  # a wall runs from line to line; letter stems do not
+        if len(h) > 2 and v:  # rules that all end at one place had a wall there, even if it is too faint to see
+            for spot in (st.median(q[0] for q in h), st.median(q[0] + q[2] for q in h)):
+                same = [q for q in h if min(abs(q[0] - spot), abs(q[0] + q[2] - spot)) < 5 * k]
+                if len(same) > .6 * len(h) and all(abs(b[0] - spot) > 9 * k for b in v): v.append((int(spot), int(min(q[1] for q in same)), 3, int(max(q[1] for q in same) - min(q[1] for q in same))))
+        h = [q for q in h if not (min((abs(b[0] - q[0]) for b in v), default=0) > 2.5 * k and min((abs(b[0] - q[0] - q[2]) for b in v), default=0) > 2.5 * k)]  # an underline stops short of the walls
         if len(h) < 2 or len(v) < 2 or W < 60 * k or H < 14 * k: continue
-        def axis(q):
+        def axis(q, gap=5):
             o = []
             for c in sorted(q):
-                if not o or c - o[-1] > 5 * k: o.append(c)
+                if not o or c - o[-1] > gap * k: o.append(c)
             return o
-        xs, ys = axis([b[0] + b[2] / 2 for b in v]), axis([b[1] + b[3] / 2 for b in h]); cells, used = [], set()
-        wall = lambda x, a, b: sum(max(0, min(b, q[1] + q[3]) - max(a, q[1])) for q in v if abs(q[0] + q[2] / 2 - x) < 5 * k) > .5 * (b - a)
+        xs, ys = axis([b[0] + b[2] / 2 for b in v], 9), axis([b[1] + b[3] / 2 for b in h]); cells, used = [], set()
+        wall = lambda x, a, b: sum(max(0, min(b, q[1] + q[3]) - max(a, q[1])) for q in v if abs(q[0] + q[2] / 2 - x) < 9 * k) > .5 * (b - a)
         floor = lambda y, a, b: sum(max(0, min(b, q[0] + q[2]) - max(a, q[0])) for q in h if abs(q[1] + q[3] / 2 - y) < 5 * k) > .5 * (b - a)
         for i in range(len(ys) - 1):
             for j in range(len(xs) - 1):
@@ -161,11 +166,14 @@ def _second(ws, text, k):
     if not ask: return ws
     m = np.full(text.shape, 255, np.uint8)
     for r in ask: b = slice(max(0, int((min(w[2] for w in r) - 2) * k)), int((max(w[2] + w[4] for w in r) + 2) * k)), slice(max(0, int((min(w[1] for w in r) - 3) * k)), int((max(w[1] + w[3] for w in r) + 3) * k)); m[b] = text[b]
-    new = ocr.words(m, k, 6, "hin"); out = []; names = {id(w) for r in ask for w in r}
+    new = ocr.words(m, k, 6, "hin"); out = []; n_eng = 0; names = {id(w) for r in ask for w in r}
     for w in ws:
         if id(w) in names and odd(w):
             hit = [n for n in new if abs(n[1] - w[1]) < 3 and -3 < n[1] + n[3] - w[1] - w[3] < 9 and min(n[2] + n[4], w[2] + w[4]) - max(n[2], w[2]) > .5 * w[4]]
             if hit and re.search("[\u0900-\u097f]", hit[0][0]) and not re.search(r"[1-9]|(?<![\u0900-\u097f])0", hit[0][0]) and hit[0][5] > 40 and len(re.findall("[\u0900-\u0963]", hit[0][0])) > .5 * len(hit[0][0]) and score(hit[0][0], hit[0][5]) > score(w[0], w[5]) + 4: w = (hit[0][0], *w[1:5], hit[0][5], w[6])
+        if w[5] < 55 and len(w[0]) > 9 and n_eng < 3:  # web and mail addresses come out right only in English
+            n_eng += 1; q = text[max(0, int((w[2] - 2) * k)):int((w[2] + w[4] + 2) * k), max(0, int((w[1] - 3) * k)):int((w[1] + w[3] + 3) * k)]; v = ocr.words(cv2.copyMakeBorder(q, 30, 30, 30, 30, cv2.BORDER_CONSTANT, value=255), k, 7, "eng"); t = "".join(u[0] for u in v)
+            if re.search(r"http|www|@|\.(in|com|org)", t): w = (t, *w[1:5], max(56, st.mean(u[5] for u in v)), w[6])
         out.append(w)
     return out
 
@@ -267,6 +275,8 @@ def read(image, k):
     text[drawn] = 255; shots = [_photo(a, m, k) for m in marks]; marks = []
     if frame: only = np.zeros(ink.shape, bool); only[drawn] = True; box = [min(b[0] for b in frame) - 5, min(b[1] for b in frame) - 5, max(b[0] + b[2] for b in frame) + 5, max(b[1] + b[3] for b in frame) + 5]; only[int(box[1] + 9 * k):int(box[3] - 9 * k), int(box[0] + 9 * k):int(box[2] - 9 * k)] = False; shots.append(_photo(a, box, k, only))
     tint = ink & ~drawn & (a.max(2).astype(int) - a.min(2) > 60)
+    if tint.any():  # a pen stroke is one piece, even where the ink looks black
+        _, lab = cv2.connectedComponents((ink & ~drawn).astype(np.uint8)); size = np.bincount(lab.ravel()); part = np.bincount(lab.ravel(), tint.ravel()) / np.maximum(1, size); part[0] = 0; tint = (part > .3)[lab]
     for x0, y0, x1, y1, _ in bands: tint[y0:y1, x0:x1] = False
 
     if 0 < tint.sum() < .4 * ink.sum():  # pen and stamp ink: coloured, unless it reads well as print
@@ -349,7 +359,7 @@ def read(image, k):
         for p, q in zip([0] + edges[1:-1:2], edges[1::2]): out += layout.blocks([s for s in free if p <= s.y - s.size * .3 < q], [], (x0, p, x1, q), edges=(x0, x1))
     for p in [b for b in out if isinstance(b, layout.Para)]: p.exact = True; p.pitch = max(p.pitch, 1.2 * p.lines[0].size)
     for t in [b for b in out if isinstance(b, layout.Table)]:
-        fit = (H / k - 40 - .7 * len(t.rows) - max(14, t.y)) / (t.bottom - t.y)
+        fit = (H / k - 56 - .7 * len(t.rows) - max(14, t.y)) / (t.bottom - t.y)
         if fit < 1: t.heights = [v * fit for v in t.heights]  # a frame as tall as the paper must leave room for margins
         for i, row in enumerate(t.rows):
             for c in [c for c in row if c and c[0]]:  # text must not make its row taller than it was
