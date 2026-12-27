@@ -204,3 +204,10 @@ def test_neat_header_is_not_taken_for_handwriting():
     w = lambda t, x, h, sure: (t, x, 60, 40, h, sure, ("1", "1", "1")); from types import SimpleNamespace as N
     ws = [w("ग्राउण्ड", 10, 15, 81), w("ट्रूथिंग", 55, 14, 84), w("xq", 210, 15, 20), w("zzk", 250, 15, 25)]; tab = N(cells=[(0, 50, 200, 90), (200, 50, 400, 90)])
     assert [[v[0] for v in r] for r in scan._scrawl(ws, 9, [tab])] == [["xq", "zzk"]]
+
+
+def test_figure_that_breaks_a_list_is_marked():
+    num = [100079 + 137 * i for i in range(30)]; txt = [f"{n}," for n in num]; txt[7] = "2904609,"; txt[13] = "695809,"  # one letter too many; out of order
+    ws = [(t, 10 + 45 * (i % 5), 20 + 14 * (i // 5) + (i % 3) * .4, 40, 9, 95, ("1", "1", str(i // 5))) for i, t in enumerate(txt)]
+    assert [i for i, w in enumerate(scan._listed([], ws, 9)) if w[5] < 60] == [7, 13] and [w[0] for w in scan._listed([], ws, 9)] == txt
+    mixed = [(str(7 ** (i % 6 + 3)), 10 + 45 * (i % 5), 20 + 14 * (i // 5), 40, 9, 95, ("1", "1", str(i // 5))) for i in range(30)]; assert scan._listed([], mixed, 9) == mixed  # ordinary figures are left alone

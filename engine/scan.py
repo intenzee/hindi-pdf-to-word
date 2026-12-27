@@ -1,6 +1,6 @@
 """Scanned page picture -> paragraphs, real tables and cropped pictures.
 Everything here works on one straightened picture, so nothing is ever shown twice."""
-import io, pathlib, re, statistics as st
+import bisect, io, pathlib, re, statistics as st
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 import cv2, numpy as np
@@ -447,6 +447,33 @@ def _cells(tabs, got, big, spots, k):
     return [w for v in first.values() for w in v]
 
 
+def _listed(tabs, ws, tall):
+    """Long lists of roll numbers prove themselves too: all have one length and most rise. A figure that breaks the pattern is marked, never changed"""
+    groups = {}
+    for i, w in enumerate(ws):
+        if len(re.findall(r"\d", w[0])) < 4: continue
+        x, y = w[1] + w[3] / 2, w[2] + w[4] / 2; groups.setdefault(next((c for t in tabs for c in t.cells if c and c[0] < x < c[2] and c[1] < y < c[3]), None), []).append((y, w[1], i))
+    bad = set()
+    for g in groups.values():
+        g.sort(); lines = []
+        for y, x, i in g:
+            if lines and y - lines[-1][-1][2] < .6 * tall: lines[-1].append((x, i, y))
+            else: lines.append([(x, i, y)])
+        num = [(n, i) for l in lines for _, i, _ in sorted(l) for n in re.split(r"[^0-9]+", ws[i][0]) if n]
+        if len(num) < 12: continue
+        size = st.mode(len(n) for n, _ in num); good = [(int(n), i) for n, i in num if len(n) == size]
+        if size < 4 or len(good) < .85 * len(num): continue
+        bad |= {i for n, i in num if len(n) != size}
+        if sum(b > a for (a, _), (b, _) in zip(good, good[1:])) > .85 * (len(good) - 1):  # a rising list
+            best = []; back = [-1] * len(good); ends = []  # the longest rising run; whatever is not in it stands out
+            for j, (n, _) in enumerate(good):
+                q = bisect.bisect_left([good[e][0] for e in ends], n); back[j] = ends[q - 1] if q else -1; ends[q:q + 1] = [j]
+            j = ends[-1]
+            while j >= 0: best.append(j); j = back[j]
+            bad |= {i for j, (_, i) in enumerate(good) if j not in set(best)}
+    return [(*w[:5], min(w[5], 45), w[6]) if i in bad else w for i, w in enumerate(ws)]
+
+
 def _counted(tabs, ws):
     """A column of serial numbers proves itself: 7, ?, 9 can only be 8"""
     for t in tabs:
@@ -569,7 +596,8 @@ def read(image, k):
         if again > 15 or w < 1.5 * tall * k or not .7 * tall * k < h < 2.4 * tall * k or left[y:y + h, x:x + w].sum() < .06 * w * h: continue
         again += 1; z = np.where(_grow(left[y:y + h, x:x + w], 3), text[y:y + h, x:x + w], 255).astype(np.uint8); m = int(12 * k); got = ocr.words(cv2.copyMakeBorder(z, m, m, m, m, cv2.BORDER_CONSTANT, value=255), k, 7)
         got = [(q[0], q[1] - 12 + x / k, q[2] - 12 + y / k, *q[3:6], ("again", again, *q[6])) for q in got if re.search(r"\w", q[0])]
-        if got and np.mean([q[5] for q in got]) > 45 and len(_sane(got, tall)) == len(got): ws += got; _strike(left, got, k)
+        fine = _sane(got, tall); size = lambda v: sum(len(q[0]) for q in v)
+        if got and np.mean([q[5] for q in got]) > 45 and size(fine) >= .8 * size(got): ws += fine; _strike(left, fine, k)
         elif left[y:y + h, x:x + w].sum() > 6 * tall * k * k: marks.append((x + 3 * k, y, x + w - 3 * k, y + h)); left[y:y + h, x:x + w] = False
     for x, y, w, h, _ in _comps(_grow(left, 7 * k)):  # what nobody could read: photos, emblems, black signatures
         if min(w, h) > 20 * k and left[y:y + h, x:x + w].sum() > 20 * k * k: marks.append((x + 3 * k, y + 3 * k, x + w - 3 * k, y + h - 3 * k))
@@ -597,7 +625,7 @@ def read(image, k):
     for w in ws: own[max(0, int((w[2] - 3) * k)):int((w[2] + w[4] + 3) * k), max(0, int((w[1] - 3) * k)):int((w[1] + w[3] + 3) * k)] = False
     for m in marks:  # an emblem or photo with no typed words in it is kept whole
         if not any(inside(w, m) for w in ws): own[max(0, int(m[1])):int(m[3]), max(0, int(m[0])):int(m[2])] = True
-    own &= ~drawn; own |= _grow(tint, 3) & ~drawn; ws = _tidy(_rupee(ws, ink, k))
+    own &= ~drawn; own |= _grow(tint, 3) & ~drawn; ws = _listed(tabs, _tidy(_rupee(ws, ink, k)), tall)
     if not ws: return [], [], 0
     marks = _joined(marks, 6 * k)
     art = sum((m[2] - m[0]) * (m[3] - m[1]) for m in marks + photos) / ink.size
