@@ -68,12 +68,12 @@ def _lines(grey, k):
     """Drawn lines (never the head-line that joins Hindi letters) -> horizontal and vertical boxes"""
     ink = grey < 185; out = []
     for flat in (True, False):
-        u = (ink if flat else ink.T).astype(np.uint8); H, W = u.shape; fat = cv2.dilate(u, np.ones((3, 1), np.uint8)); keep = []
+        u = (ink if flat else ink.T).astype(np.uint8); H, W = u.shape; fat = cv2.dilate(u, np.ones((3, 1), np.uint8)); keep, side = [], {}
         for x, y, w, h, n in _comps(cv2.morphologyEx(cv2.morphologyEx(fat, cv2.MORPH_CLOSE, np.ones((1, int(1.5 * k)), np.uint8)), cv2.MORPH_OPEN, np.ones((1, int((24 if flat else 16) * k)), np.uint8))):
             if h > max(5 * k, .03 * w): continue
             under = u[min(H - 1, y + h + 1):y + h + int(2.2 * k), x:x + w]  # Hindi letters hang from their head-line; nothing hangs from a drawn line
             if flat and w < 200 * k and under.size and under.any(0).mean() > .16: continue
-            if not flat and w < 60 * k and max(u[max(0, y - int(2 * k)):max(1, y - 1), x:x + w].any(0).mean(), under.any(0).mean() if under.size else 0) > .2: continue  # a letter's stem has the letter beside it
+            if not flat: side[x, y] = max(u[max(0, y - int(2 * k)):max(1, y - 1), x:x + w].any(0).mean(), under.any(0).mean() if under.size else 0)
             keep.append((x, y + h / 2, x + w, y + h / 2, h))
         joined = []
         for q in sorted(keep):  # faint or slanted lines come in pieces
@@ -82,7 +82,7 @@ def _lines(grey, k):
             else: joined.append(list(q))
         done = []
         for x0, y0, x1, y1, h in joined:
-            if x1 - x0 < (40 if flat else 18) * k: continue
+            if x1 - x0 < (40 if flat else 18) * k or not flat and x1 - x0 < 60 * k and side.get((int(x0), int(y0 - h / 2)), 0) > .2: continue  # a letter's stem has the letter beside it
             b = (int(x0), int((y0 + y1) / 2 - 1), int(x1 - x0), 3); done.append((b, [q for q in keep if x0 <= q[0] and q[2] <= x1 and min(y0, y1) - 2 * k <= q[1] <= max(y0, y1) + 2 * k]))
         out.append([(b if flat else (b[1], b[0], b[3], b[2]), [(int(q[0]), int(q[1] - q[4] / 2), int(q[2] - q[0]), int(q[4])) if flat else (int(q[1] - q[4] / 2), int(q[0]), int(q[4]), int(q[2] - q[0])) for q in bits]) for b, bits in done])
     return out  # (straight line, the pieces of ink it is made of)
@@ -153,7 +153,7 @@ def _second(ws, text, k):
     """English is read first to keep digits, so short Hindi can come out as "Ho" or "FOE": read those lines again in Hindi only.
     Words with digits are never replaced."""
     latin = lambda t: bool(re.search("[A-Za-z]", t)); caps = lambda w: re.fullmatch(r"\W*[A-Z]{3,}\W*", w[0]) and w[5] > 80
-    odd = lambda w: not re.search(r"[0-9\u0966-\u096f]", w[0]) and not caps(w) and (latin(w[0]) and (w[5] < 93 or len(w[0]) < 5) or not latin(w[0]) and w[5] < (55 if _known(w[0]) else 80))
+    odd = lambda w: not re.search(r"http|www|@|\.(in|com|org)|[A-Za-z]{9}", w[0]) and not re.search(r"[0-9\u0966-\u096f]", w[0]) and not caps(w) and (latin(w[0]) and (w[5] < 93 or len(w[0]) < 5) or not latin(w[0]) and w[5] < (55 if _known(w[0]) else 80))
     score = lambda t, sure: sure + 25 * _known(t) - 25 * latin(t)
     rows = {}
     for w in ws: rows.setdefault(w[6], []).append(w)
@@ -165,7 +165,7 @@ def _second(ws, text, k):
     for w in ws:
         if id(w) in names and odd(w):
             hit = [n for n in new if abs(n[1] - w[1]) < 3 and -3 < n[1] + n[3] - w[1] - w[3] < 9 and min(n[2] + n[4], w[2] + w[4]) - max(n[2], w[2]) > .5 * w[4]]
-            if hit and re.search("[\u0900-\u097f]", hit[0][0]) and not re.search(r"[1-9]|(?<![\u0900-\u097f])0", hit[0][0]) and hit[0][5] > 40 and score(hit[0][0], hit[0][5]) > score(w[0], w[5]) + 4: w = (hit[0][0], *w[1:5], hit[0][5], w[6])
+            if hit and re.search("[\u0900-\u097f]", hit[0][0]) and not re.search(r"[1-9]|(?<![\u0900-\u097f])0", hit[0][0]) and hit[0][5] > 40 and len(re.findall("[\u0900-\u0963]", hit[0][0])) > .5 * len(hit[0][0]) and score(hit[0][0], hit[0][5]) > score(w[0], w[5]) + 4: w = (hit[0][0], *w[1:5], hit[0][5], w[6])
         out.append(w)
     return out
 
@@ -176,7 +176,7 @@ def _tidy(ws):
     for w in ws:
         t = w[0]; before = out[-1] if out and out[-1][6] == w[6] else None; hindi = before and re.search("[\u0900-\u097f][0)\"']*$", before[0])
         if t in ("|", "।", "I", "l") and (t != "I" and t != "l" or hindi and w[5] < 80):
-            if hindi: out[-1] = (before[0] + "।", before[1], before[2], w[1] + w[3] - before[1], *before[4:])
+            if hindi and not before[0].endswith("।"): out[-1] = (before[0] + "।", before[1], before[2], w[1] + w[3] - before[1], *before[4:])
             continue
         t = re.sub(r"(?<=[\u0900-\u0965])[|]+$", "।", t).replace(",/", "/").replace("//", "/" if not "http" in t else "//").replace("।।", "।"); t = re.sub(r"(?<=[\u0900-\u097f])\.{3}$", "", t); t = re.sub(r"^(\(?\d{1,2})[-—–]+[.,]*$", r"\1-", t); out.append((t, *w[1:]))
     return out
@@ -232,7 +232,9 @@ def _fit(bs, H, right):
     starts = lambda b: b.y - b.pitch * .8 if isinstance(b, layout.Para) else b.y
     spare = 16
     for b in bs:
-        if isinstance(b, layout.Para): spare += b.pitch * max(0, np.ceil(1.06 * sum(_wide(l.text) * l.size for l in b.lines) / max(60, right - b.lines[-1].x0)) - len(b.lines))
+        if isinstance(b, layout.Para):
+            spare += b.pitch * max(0, np.ceil(1.06 * sum(_wide(l.text) * l.size for l in b.lines) / max(60, right - b.lines[-1].x0)) - len(b.lines))
+            if len(b.lines[0].segs) > 1 and b.lines[0].segs[-1].x0 + 1.06 * _wide("".join(s.text for s in b.lines[0].segs[-1].spans)) * b.lines[0].size > right + 20: spare += b.pitch
         else: spare += .04 * (b.bottom - b.y)
     need = max(map(ends, bs)) + spare - (H - 24); gaps = [max(0, starts(b) - ends(a) - 2) for a, b in zip(bs, bs[1:])]; cut = min(.75, need / sum(gaps)) if need > 0 and sum(gaps) else 0; up = 0
     tight = min(1, max(.88, 1 - (need - cut * sum(gaps)) / H)) if need > 0 else 1; top = bs[0].y
@@ -268,7 +270,7 @@ def read(image, k):
     for x0, y0, x1, y1, _ in bands: tint[y0:y1, x0:x1] = False
 
     if 0 < tint.sum() < .4 * ink.sum():  # pen and stamp ink: coloured, unless it reads well as print
-        only = np.where(_grow(tint, 3), text, 255).astype(np.uint8); blobs = [b for b in _comps(_grow(tint, 9 * k)) if b[4] and tint[b[1]:b[1] + b[3], b[0]:b[0] + b[2]].sum() > 12 * k * k]
+        only = np.where(_grow(tint, 3), text, 255).astype(np.uint8); blobs = [b for b in _comps(_grow(tint, 9 * k)) if b[4] and tint[b[1]:b[1] + b[3], b[0]:b[0] + b[2]].sum() > 3 * k * k]
         good = [w for w in ocr.words(only, k) if w[5] > 80 and len(w[0]) > 2] if blobs else []
         for x, y, w, h, _ in blobs:
             if sum(q[3] for q in good if x / k <= q[1] + q[3] / 2 <= (x + w) / k and y / k <= q[2] + q[4] / 2 <= (y + h) / k) < .45 * w / k:
@@ -288,6 +290,11 @@ def read(image, k):
         got = [w for w in ws if inside(w, m)]; box = slice(max(0, int(m[1])), int(m[3])), slice(max(0, int(m[0])), int(m[2]))
         if got and sum(len(w[0]) for w in got) < 12 and max(w[5] * (len(w[0]) > 3) for w in got) < 85: ws = [w for w in ws if w not in got]; left[box] |= ink[box]
     if tabs: ws = _cells(tabs, text, ws, k); _strike(left, ws, k)
+    for x, y, w, h, n in _comps(left):  # round dots before a line are list marks
+        if 1.8 * k < w < 7 * k and .7 < w / h < 1.4 and n > .6 * w * h:
+            mate = min((v for v in ws if 3 < v[1] - (x + w) / k < 32 and v[2] < (y + h / 2) / k < v[2] + v[4]), key=lambda v: v[1], default=None)
+            if mate and not any(v is not mate and v[6] == mate[6] and v[1] < mate[1] for v in ws): ws.append(("•", x / k, mate[2], w / k, mate[4], 99, mate[6]))
+    ws.sort(key=lambda w: (str(w[6]), w[1])) if any(w[0] == "•" for w in ws) else None
     own = ~drawn | _grow(tint, 3)  # a cut-out shows everything in its place but the words and lines that are typed
     for w in ws: own[max(0, int((w[2] - 1) * k)):int((w[2] + w[4] + 1) * k), max(0, int((w[1] - 1) * k)):int((w[1] + w[3] + 1) * k)] = False
     own |= _grow(tint, 3) & ~drawn; ws = _tidy(ws)
@@ -342,11 +349,12 @@ def read(image, k):
         for p, q in zip([0] + edges[1:-1:2], edges[1::2]): out += layout.blocks([s for s in free if p <= s.y - s.size * .3 < q], [], (x0, p, x1, q), edges=(x0, x1))
     for p in [b for b in out if isinstance(b, layout.Para)]: p.exact = True; p.pitch = max(p.pitch, 1.2 * p.lines[0].size)
     for t in [b for b in out if isinstance(b, layout.Table)]:
-        fit = (H / k - 40 - max(14, t.y)) / (t.bottom - t.y)
+        fit = (H / k - 40 - .7 * len(t.rows) - max(14, t.y)) / (t.bottom - t.y)
         if fit < 1: t.heights = [v * fit for v in t.heights]  # a frame as tall as the paper must leave room for margins
         for i, row in enumerate(t.rows):
             for c in [c for c in row if c and c[0]]:  # text must not make its row taller than it was
                 room = sum(t.heights[i:i + c[2]]) / sum(len(p.lines) for p in c[0])
-                for p in c[0]: p.exact = True; p.pitch = max(1.04 * p.lines[0].size, min(p.pitch, room))
+                for p in c[0]: p.exact = True; p.pitch = max(p.lines[0].size, min(p.pitch, room - .5))
+    for p in [b for b in out if isinstance(b, layout.Para) and len(b.lines) == 1 and b.align == "left"]: p.right = -max(0, min(30, W / k - hi - 16))  # a short line may run into the margin rather than wrap
     out.sort(key=lambda b: b.y); _fit(out, H / k, max((s.x1 for s in segs), default=0))
     return shots[:20] + [_photo(a, m, k, own) for m in marks[:20]] + out, ws, st.mean(w[5] for w in ws)
