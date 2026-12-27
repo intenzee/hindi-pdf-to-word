@@ -72,9 +72,10 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             W, H = float(page.width), float(page.height)
             xs = [(s.x0, s.x1) for b in bs if isinstance(b, layout.Para) for l in b.lines for s in l.segs]
             tb = [b for b in bs if isinstance(b, layout.Table)]
-            left = min([a for a, _ in xs] + [W - 20]) if xs else 50
-            if tb and not xs: left = (W - min(W - 40, sum(tb[0].widths))) / 2
+            left = min([a for a, _ in xs] + [W - 20] + [t.x0 for t in tb if ready]) if xs or tb and ready else 50
+            if tb and not xs and not ready: left = (W - min(W - 40, sum(tb[0].widths))) / 2
             right = max([b for _, b in xs] + [left + max((sum(t.widths) for t in tb), default=0)]) if xs or tb else W - 50
+            if ready and tb: right = max([b for _, b in xs] + [t.x0 + sum(t.widths) for t in tb])
             ys = [b.y - (b.pitch if isinstance(b, layout.Para) else 0) for b in bs if not getattr(b, "floating", False)]
             out.append(dict(width=W, height=H, blocks=bs, border=border, left=max(14, left), right=min(W - 14, max(right, left + 100)), top=max(14, min(ys, default=50)), bottom=max([H - 50] + [b.y + b.pitch * len(b.lines) if isinstance(b, layout.Para) else b.bottom for b in bs if not getattr(b, "floating", False)])))
         return Result(word.build(out), n, fixed, sorted(seen), warn)

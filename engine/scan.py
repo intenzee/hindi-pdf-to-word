@@ -44,8 +44,11 @@ def _clean(image, k):
 def _panels(a, k):
     """Coloured bands become plain paper so their words can be read -> (grey picture, bands, photos)"""
     g = a.min(2).copy(); solid = cv2.morphologyEx((g < 215).astype(np.uint8), cv2.MORPH_OPEN, np.ones((int(7 * k),) * 2, np.uint8)); bands, photos = [], []
-    for x, y, w, h, n in _comps(solid):
-        if w < 14 * k or h < 8 * k or n < .3 * w * h: continue
+    wide = cv2.morphologyEx(solid, cv2.MORPH_CLOSE, np.ones((1, int(80 * k)), np.uint8))  # white letters must not cut a band into pieces
+    for x, y, w, h, n in _comps(wide):
+        if w < 14 * k or h < 8 * k: continue
+        if (g[y:y + h, x:x + w] < 215).mean() > .6: solid[y:y + h, x:x + w] = 1
+        elif solid[y:y + h, x:x + w].mean() < .3: continue
         z = a[y:y + h, x:x + w].astype(int); on = solid[y:y + h, x:x + w] > 0; tone = np.median(z[on], 0); far = np.abs(z - tone).max(2)
         steps = [0] + [i for i in range(2, h - 2) if np.abs(tones[i + 1] - tones[i - 2]).max() > 60 and np.abs(tones[i + 1] - tones[i]).max() > 20] + [h] if h > 16 * k and w > 60 * k and len(tones := [np.median(z[i][on[i]], 0) if on[i].any() else tone for i in range(h)]) else [0, h]
         strips = [(p, q) for p, q in zip(steps, steps[1:]) if q - p > 7 * k]
@@ -157,6 +160,7 @@ def read(image, k):
     photos += [b[:4] for b in bands if not intable(b) and (b[2] - b[0]) * (b[3] - b[1]) < .5 * ink.size]; bands = [b for b in bands if intable(b)]
     marks = [(x0 - 2 * k, y0 - 2 * k, x1 + 2 * k, y1 + 2 * k) for x0, y0, x1, y1 in photos if not any(o != (x0, y0, x1, y1) and o[0] <= x0 and o[1] <= y0 and o[2] >= x1 and o[3] >= y1 for o in photos)]
     for x0, y0, x1, y1 in marks: text[max(0, y0 := int(y0)):int(y1), max(0, int(x0)):int(x1)] = 255; ink = text < 150
+    vs = [b for b in vs if b[3] > 60 * k or any(t.bbox[0] - 4 <= b[0] / k <= t.bbox[2] + 4 and t.bbox[1] - 4 <= b[1] / k <= t.bbox[3] + 4 for t in tabs)]  # shorter ones are letter stems
     for x, y, w, h in hs + vs: drawn[max(0, y - 2):y + h + 2, max(0, x - 2):x + w + 2] = True
     text[drawn] = 255; shots = [_photo(a, m, k) for m in marks]; marks = []; tint = ink & ~drawn & (a.max(2).astype(int) - a.min(2) > 60)
     for x0, y0, x1, y1, _ in bands: tint[y0:y1, x0:x1] = False
