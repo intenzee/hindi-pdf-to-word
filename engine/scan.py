@@ -1,6 +1,7 @@
 """Scanned page picture -> paragraphs, real tables and cropped pictures.
 Everything here works on one straightened picture, so nothing is ever shown twice."""
 import io, pathlib, re, statistics as st
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 import cv2, numpy as np
 from PIL import Image
@@ -37,12 +38,27 @@ def _clean(image, k):
     turn = lambda q, t, bg, c: cv2.warpAffine(q, cv2.getRotationMatrix2D((c[1] / 2, c[0] / 2), t, 1), c[::-1], borderValue=bg)
     sharp = lambda t: float((np.diff(turn(s, t, 0, (h, w)).sum(1)) ** 2).sum()); t = max(np.arange(-4, 4.1, .25), key=sharp)
     if abs(t) >= .25 and sharp(t) > 1.05 * sharp(0): a = turn(a, float(t), (255,) * 3, a.shape[:2]); ink = a.min(2) < 150
+    a = _flatten(a, k); ink = a.min(2) < 150
     H, W = ink.shape; _, lab, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
     for i, (x, y, w, h, n) in enumerate(stats[1:], 1):
         edge = (x <= 2 or x + w >= W - 2) and w < .1 * W or (y <= 2 or y + h >= H - 2) and h < .08 * H; side = min(x, y, W - x - w, H - y - h) < .13 * W
         hole = side and 7 * k < w < 28 * k and .6 < w / h < 1.6 and n > .55 * w * h and np.ptp(a[y + h // 2, x + w // 2].astype(int)) < 60
         if edge and (max(w, h) > 30 * k and n > .25 * w * h or n > .7 * w * h) or hole: a[y:y + h, x:x + w][_grow(lab[y:y + h, x:x + w] == i, 5)] = 255
     return a
+
+
+def _flatten(a, k):
+    """A photo of a curled page leans differently from top to bottom: measure the lean band by band and take it out"""
+    s = cv2.resize((a.min(2) < 150).astype(np.float32), None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA); h, w = s.shape; n = 7; lean = []; tries = np.arange(-.04, .0401, .004)
+    for i in range(n):
+        z = s[int(h * i / (n + 1)):int(h * (i + 2) / (n + 1))]; ink = z.sum()
+        def sharp(t): return float((np.diff(cv2.warpAffine(z, np.float32([[1, 0, 0], [-t, 1, t * w / 2]]), (w, z.shape[0])).sum(1)) ** 2).sum())
+        got = [sharp(t) for t in tries]; j = int(np.argmax(got)); lean.append(float(tries[j]) if ink > .004 * z.size and got[j] > 1.15 * np.median(got) else None)
+    known = [(i, t) for i, t in enumerate(lean) if t is not None]
+    if len(known) < 3 or max(t for _, t in known) - min(t for _, t in known) < .008: return a
+    v = np.interp(np.arange(n), *zip(*known)); v = np.convolve(np.r_[v[0], v, v[-1]], [.25, .5, .25], "valid"); H, W = a.shape[:2]
+    t = np.interp(np.arange(H) / H, (np.arange(n) + 1) / (n + 1), v)[:, None]; x = np.arange(W, dtype=np.float32)[None]
+    return cv2.remap(a, np.repeat(x, H, 0), (np.arange(H)[:, None] + t * (x - W / 2)).astype(np.float32), cv2.INTER_LINEAR, borderValue=(255,) * 3)
 
 
 def _panels(a, k):
@@ -218,7 +234,8 @@ def _cells(tabs, text, ws, k):
     if len(strip) < 4: return ws
     big = np.full((y, max(z.shape[1] for z in strip) + int(24 * k)), 255, np.uint8)
     for z, (a, b, *_) in zip(strip, spots): big[a:b, int(12 * k):int(12 * k) + z.shape[1]] = z
-    both = [ocr.words(big, k, 6, q) for q in ("eng+hin", "hin")]; digits = lambda v: "".join(re.findall(r"\d", " ".join(w[0] for w in sorted(v, key=lambda w: (round(w[2] / 6), w[1])))))
+    with ThreadPoolExecutor(2) as pool: both = list(pool.map(lambda q: ocr.words(big, k, 6, q), ("eng+hin", "hin")))
+    digits = lambda v: "".join(re.findall(r"\d", " ".join(w[0] for w in sorted(v, key=lambda w: (round(w[2] / 6), w[1])))))
     sure = lambda v: sum((w[5] + 12 * _known(w[0]) - 15 * bool(re.search("[A-Za-z]", w[0]))) * len(w[0]) for w in v) / max(1, sum(len(w[0]) for w in v))
     for a, b, c, at in spots:
         old = [w for w in ws if _in(w, c)]
@@ -329,6 +346,8 @@ def read(image, k):
     own &= ~drawn; own |= _grow(tint, 3) & ~drawn; ws = _tidy(_rupee(ws, ink, k))
     if not ws: return [], [], 0
     marks = _joined(marks, 6 * k)
+    art = sum((m[2] - m[0]) * (m[3] - m[1]) for m in marks) / ink.size
+    if art > .35 and len(ws) < 60 and st.mean(w[5] for w in ws) < 88: return [_photo(np.asarray(image.convert("RGB")), (0, 0, ink.shape[1], ink.shape[0]), k)], ws, 99  # words on artwork that cannot be read well: show the page itself
     # words -> lines, with thickness for bold and drawn lines for underline
     thick = {}
     for w in ws:
@@ -354,7 +373,7 @@ def read(image, k):
     for (home, _), r in rows.items():
         if home >= 0: inn.setdefault(next(n for n, t in enumerate(tabs) if cells[home] in t.cells), []).extend(w[4] for w in r if len(w[0]) > 1 and re.search(r"\w", w[0]))
     for (home, _), r in rows.items():
-        r.sort(key=lambda w: w[1]); h = st.median([w[4] for w in r if w[5] > 60 and len(w[0]) > 1] or [w[4] for w in r]); n = len(" ".join(w[0] for w in r)); size = body if h < 1.25 * tall else round(min(fit(r), body * h / tall * 1.15)) if n > 5 else round(body * h / tall); y = st.median(w[2] + w[4] for w in r) - size * .2; parts = [[r[0]]]
+        r.sort(key=lambda w: w[1]); h = st.median([w[4] for w in r if w[5] > 60 and len(w[0]) > 1] or [w[4] for w in r]); n = len(" ".join(w[0] for w in r)); size = body if h < 1.25 * tall else round(min(fit(r), body * h / tall * 1.15)) if n > 5 else round(body * h / tall) if h > 1.6 * tall and min(w[5] for w in r) > 80 else body; y = st.median(w[2] + w[4] for w in r) - size * .2; parts = [[r[0]]]
         full = home < 0 and r[0][1] < lo + 6 * size and r[-1][1] + r[-1][3] > hi - 2 * size  # a justified line has wide gaps, but it is one line
         for p, w in zip(r, r[1:]): parts.append([w]) if w[1] - p[1] - p[3] > (4 if full and sum(len(v[0]) for v in parts[-1]) > 5 else 2.2) * size else parts[-1].append(w)
         if home >= 0: v = inn[next(n for n, t in enumerate(tabs) if cells[home] in t.cells)]; size = min(body, max(6, round(2 * body * st.median(v) / tall) / 2)) if v else body; size = max(6, .75 * size, min(size, int(2 * (cells[home][2] - cells[home][0] - 9) / 1.06 / max(_wide(" ".join(w[0] for w in q)) for q in parts)) / 2))  # a cell's line must fit the cell

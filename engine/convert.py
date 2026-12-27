@@ -44,12 +44,12 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             p, text = odd[0]; words, sure = ocr.read(img[p - 1].render(scale=3).to_pil(), 3)
             a, b = (set(re.findall("[\u0900-\u0963]{2,}", t)) for t in (" ".join(c["text"] for c in words), text))
             if sure > 70 and len(a) > 30 and len(a & b) / len(a) < .7: hurt += [p for p, _ in odd]
-        bad = sorted(scans + old + hurt); seen = {}
+        bad = sorted(scans + old + hurt); seen = {}; whole = []  # whole: artwork shown as it is, its words not typed
         if bad and ocr.ready():
             shots = [(p, img[p - 1].render(scale=300 / 72 if max(img[p - 1].get_size()) < 1100 else 2).to_pil(), 300 / 72 if max(img[p - 1].get_size()) < 1100 else 2) for p in bad[:OCR_PAGES]]
             with ThreadPoolExecutor(int(os.getenv("OCR_THREADS", "2"))) as pool: got = list(pool.map(lambda s: (s[0], *(scan.read(s[1], s[2]) if s[0] in scans else (None, *ocr.read(s[1], s[2])))), shots))
             for p, made, words, sure in got:
-                if made and len(words) >= 8 and sure >= 45: seen[p] = made; continue
+                if made and len(words) >= 8 and sure >= 45: seen[p] = made; whole += [p] * (len(made) == 1 and isinstance(made[0], layout.Picture)); continue
                 if made is None and sum(c["text"] != " " for c in words) >= 8 and sure >= 55:
                     if p in hurt + old: layout.baselines(pdf.pages[p - 1]); ocr.borrow_style(words, pdf.pages[p - 1].chars)
                     seen[p] = words
@@ -78,4 +78,5 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             if ready and tb: right = max([b for _, b in xs] + [t.x0 + sum(t.widths) for t in tb])
             ys = [b.y - (b.pitch if isinstance(b, layout.Para) else 0) for b in bs if not getattr(b, "floating", False)]
             out.append(dict(width=W, height=H, blocks=bs, border=border, left=max(14, left), right=min(W - 14, max(right, left + 100)), top=max(14, min(ys, default=50)), bottom=max([H - 50] + [b.y + b.pitch * len(b.lines) if isinstance(b, layout.Para) else b.bottom for b in bs if not getattr(b, "floating", False)])))
-        return Result(word.build(out), n, fixed, sorted(seen), warn)
+        if whole: warn.append(dict(code="scan", pages=whole))
+        return Result(word.build(out), n, fixed, sorted(set(seen) - set(whole)), warn)
