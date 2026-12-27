@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 import pdfplumber, pypdfium2 as pdfium
 from pdfminer.pdfdocument import PDFPasswordIncorrect
 from concurrent.futures import ThreadPoolExecutor
-from . import layout, legacy, ocr, word
+from . import layout, legacy, ocr, scan, word
 
 OCR_PAGES = int(os.getenv("OCR_PAGES", "10"))  # reading a picture takes seconds, so cap it per file
 
@@ -33,7 +33,7 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
         for i, page in enumerate(pdf.pages):
             used = [c for c in page.chars if c["text"].strip()]
             text = "".join(c["text"] for c in page.chars)
-            big = any((m["x1"] - m["x0"]) * (m["bottom"] - m["top"]) > .6 * page.width * page.height for m in page.images)
+            big = scan.covered(page) > .6
             if len(used) < 15 and page.images or big and len(used) < 40: scans.append(i + 1)
             elif sum(kinds[c["fontname"]] == "old_other" for c in used) > .2 * max(1, len(used)): old.append(i + 1)
             elif legacy.looks_damaged(text): hurt.append(i + 1)
@@ -47,9 +47,10 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
         bad = sorted(scans + old + hurt); seen = {}
         if bad and ocr.ready():
             shots = [(p, img[p - 1].render(scale=300 / 72 if max(img[p - 1].get_size()) < 1100 else 2).to_pil(), 300 / 72 if max(img[p - 1].get_size()) < 1100 else 2) for p in bad[:OCR_PAGES]]
-            with ThreadPoolExecutor(int(os.getenv("OCR_THREADS", "2"))) as pool: got = list(pool.map(lambda s: (s[0], *ocr.read(s[1], s[2])), shots))
-            for p, words, sure in got:
-                if sum(c["text"] != " " for c in words) >= 8 and sure >= 55:
+            with ThreadPoolExecutor(int(os.getenv("OCR_THREADS", "2"))) as pool: got = list(pool.map(lambda s: (s[0], *(scan.read(s[1], s[2]) if s[0] in scans else (None, *ocr.read(s[1], s[2])))), shots))
+            for p, made, words, sure in got:
+                if made and len(words) >= 8 and sure >= 45: seen[p] = made; continue
+                if made is None and sum(c["text"] != " " for c in words) >= 8 and sure >= 55:
                     if p in hurt + old: layout.baselines(pdf.pages[p - 1]); ocr.borrow_style(words, pdf.pages[p - 1].chars)
                     seen[p] = words
             scans, old, hurt = ([p for p in g if p not in seen] for g in (scans, old, hurt)); bad = sorted(scans + old + hurt); kinds["ocr"] = "plain"
@@ -66,13 +67,14 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             if i + 1 in bad:  # cannot read it yet: keep the page as a picture so nothing goes missing
                 W, H = float(page.width), float(page.height); k = min((W - 30) / W, (H - 40) / H); pic = render((0, 0, W, H))
                 out.append(dict(width=W, height=H, blocks=[layout.Picture(pic, 15, W * k, H * k, 15, H)] if pic else [], border=False, left=15, right=W - 15, top=15, bottom=H - 15)); continue
-            bs, border = layout.page_blocks(page, kinds, render, seen.get(i + 1))
+            got = seen.get(i + 1); ready = got if got and not isinstance(got[0], dict) else None
+            bs, border = (ready, False) if ready else layout.page_blocks(page, kinds, None if got and scan.covered(page) > .6 else render, got)
             W, H = float(page.width), float(page.height)
             xs = [(s.x0, s.x1) for b in bs if isinstance(b, layout.Para) for l in b.lines for s in l.segs]
             tb = [b for b in bs if isinstance(b, layout.Table)]
             left = min([a for a, _ in xs] + [W - 20]) if xs else 50
             if tb and not xs: left = (W - min(W - 40, sum(tb[0].widths))) / 2
             right = max([b for _, b in xs] + [left + max((sum(t.widths) for t in tb), default=0)]) if xs or tb else W - 50
-            ys = [b.y - (b.pitch if isinstance(b, layout.Para) else 0) for b in bs]
-            out.append(dict(width=W, height=H, blocks=bs, border=border, left=max(14, left), right=min(W - 14, max(right, left + 100)), top=max(14, min(ys, default=50)), bottom=max([H - 50] + [b.y + b.pitch * len(b.lines) if isinstance(b, layout.Para) else b.bottom for b in bs])))
+            ys = [b.y - (b.pitch if isinstance(b, layout.Para) else 0) for b in bs if not getattr(b, "floating", False)]
+            out.append(dict(width=W, height=H, blocks=bs, border=border, left=max(14, left), right=min(W - 14, max(right, left + 100)), top=max(14, min(ys, default=50)), bottom=max([H - 50] + [b.y + b.pitch * len(b.lines) if isinstance(b, layout.Para) else b.bottom for b in bs if not getattr(b, "floating", False)])))
         return Result(word.build(out), n, fixed, sorted(seen), warn)

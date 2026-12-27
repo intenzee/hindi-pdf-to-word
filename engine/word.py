@@ -104,6 +104,21 @@ def _tab(box, b, width):
                 f = c.paragraphs[0].paragraph_format; f.space_after = Pt(0)
 
 
+def _pin(d, pics):
+    """Pictures held at a fixed spot on the page, so they never push the text."""
+    p = d.add_paragraph(); f = p.paragraph_format; f.space_after = f.space_before = Pt(0); f.line_spacing_rule = LS.EXACTLY; f.line_spacing = Pt(1)
+    for b in pics:
+        r = p.add_run(); r.add_picture(io.BytesIO(b.data), width=Pt(b.w), height=Pt(b.h)); inl = r._r.find(".//" + qn("wp:inline"))
+        a = OxmlElement("wp:anchor")
+        for k, v in dict(distT=0, distB=0, distL=0, distR=0, simplePos=0, relativeHeight=2, behindDoc=1, locked=0, layoutInCell=1, allowOverlap=1).items(): a.set(k, str(v))
+        s = OxmlElement("wp:simplePos"); s.set("x", "0"); s.set("y", "0"); a.append(s)
+        for tag, v in (("wp:positionH", b.x0), ("wp:positionV", b.y)):
+            e = OxmlElement(tag); e.set("relativeFrom", "page"); o = OxmlElement("wp:posOffset"); o.text = str(int(v * 12700)); e.append(o); a.append(e)
+        kids = list(inl); a.append(kids[0]); a.append(OxmlElement("wp:wrapNone"))
+        for c in kids[1:]: a.append(c)
+        inl.getparent().replace(inl, a)
+
+
 def build(pages) -> bytes:
     """pages: list of dict(width, height, blocks, border, left, right, top, bottom)"""
     d = Document(); st = d.styles["Normal"]; st.font.name = LATIN; st.font.size = Pt(11); st.paragraph_format.space_after = Pt(0)
@@ -122,7 +137,9 @@ def build(pages) -> bytes:
             s._sectPr.find(qn("w:pgMar")).addnext(b)
         for b in g["blocks"]:
             if isinstance(b, Table): b.indent = max(0, b.x0 - g["left"])
-            if isinstance(b, Picture): b.x0 = max(0, b.x0 - g["left"])
+            if isinstance(b, Picture) and not b.floating: b.x0 = max(0, b.x0 - g["left"])
+        pinned = [b for b in g["blocks"] if getattr(b, "floating", False)]; g["blocks"] = [b for b in g["blocks"] if not getattr(b, "floating", False)]
+        if pinned: _pin(d, pinned)
         _fill(d, _space(g["blocks"], g["top"]), g["right"] - g["left"])
         if g["blocks"] and isinstance(g["blocks"][-1], Table): d.add_paragraph().paragraph_format.line_spacing = Pt(1)
     out = io.BytesIO(); d.save(out); return out.getvalue()

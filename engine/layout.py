@@ -54,7 +54,7 @@ class Table:
 
 @dataclass
 class Picture:
-    data: bytes; x0: float; w: float; h: float; y: float; bottom: float; before: float = 0
+    data: bytes; x0: float; w: float; h: float; y: float; bottom: float; before: float = 0; floating: bool = False  # floating: pinned to its place on the page
 
 
 def _color(c):
