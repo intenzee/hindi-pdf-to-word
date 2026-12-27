@@ -677,7 +677,7 @@ def read(image, k):
         for p, q in zip([0] + edges[1:-1:2], edges[1::2]): out += scan_blocks.blocks([s for s in free if p <= s.y - s.size * .3 < q], [], (x0, p, x1, q), edges=(x0, x1))
     for p in [b for b in out if isinstance(b, layout.Para)]: p.fixed = True; p.pitch = max(p.pitch, 1.2 * p.lines[0].size)
     for t in [b for b in out if isinstance(b, layout.Table)]:
-        fit = (H / k - 56 - .7 * len(t.rows) - max(14, t.y)) / (t.bottom - t.y)
+        fit = (H / k - 56 * min(1, H / k / 842) - .7 * len(t.rows) - max(14, t.y)) / (t.bottom - t.y)
         if fit < 1: t.tops = [sum(t.heights[:i]) for i in range(len(t.heights))]; t.heights = [v * fit for v in t.heights]  # a frame as tall as the paper must leave room for margins
         for i, row in enumerate(t.rows):
             of = lambda c: [v for p in c[0] if isinstance(p, layout.Para) for l in p.lines for g in l.segs for v in g.spans]
