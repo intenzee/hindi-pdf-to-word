@@ -73,8 +73,8 @@ def _plan(b, width):
                 if n <= had: break
             nat = max(map(_tall, body if len(b.lines) > 1 else ss))
     b.risk = max(0, _rows_needed(b, width, (b.squeeze or 100) + 1.5) - n)  # lines a small difference in fonts would add
-    b.n = n; b.exact = b.pitch < nat - .2
-    if b.exact: b.pitch = max(b.pitch, .92 * nat if had == 1 else .84 * nat)
+    b.n = n; b.exact = b.fixed or b.pitch < nat - .2
+    if b.exact and not b.fixed: b.pitch = max(b.pitch, .92 * nat if had == 1 else .84 * nat)
     b.drop = min(max(map(_drop, ss)), b.pitch * .3)
     b.top = b.y - b.pitch + b.drop; b.end = b.lines[-1].y + b.drop
     return b.n * b.pitch

@@ -1,26 +1,47 @@
-"""Read a page as a picture, for scans and for PDFs whose hidden text is wrong.
-Returns words shaped like PDF letters, so the normal layout code handles them."""
-import csv, io, os, pathlib, re, shutil, statistics as st, subprocess
+"""Run Tesseract on a picture, within a time limit. engine/scan.py turns the words of a scan into a page;
+read() returns words shaped like PDF letters, for typed pages whose hidden text is wrong."""
+import csv, io, os, pathlib, re, shutil, statistics as st, subprocess, time
 
 MODELS = os.getenv("TESSDATA", str(pathlib.Path(__file__).parents[1] / "models"))
+
+LIMIT = float(os.getenv("OCR_SECONDS", "55"))  # for one run of the reader
+BUDGET = float(os.getenv("OCR_BUDGET", "110"))  # for all runs on one file; the site stops a file after 150 seconds
+_until = float("inf")
+
+
+def start():
+    global _until; _until = time.monotonic() + BUDGET  # one process converts one file
+
+
+class TooSlow(Exception): pass
 
 
 def ready(): return bool(shutil.which("tesseract")) and (pathlib.Path(MODELS) / "hin.traineddata").exists()
 
 
+def _run(*a, **k):
+    left = min(LIMIT, _until - time.monotonic())
+    if left <= 0: raise TooSlow
+    try: return subprocess.run(*a, **k, timeout=left)
+    except subprocess.TimeoutExpired as e: raise TooSlow from e
+
+
+def words(gray, scale, mode=3, langs="eng+hin"):  # English first: with Hindi first, Tesseract loses the digit 1 (1974 became 974)
+    """Plain word boxes: (text, x, y, w, h, confidence, line)"""
+    from PIL import Image
+    b = io.BytesIO(); Image.fromarray(gray).save(b, "PNG", compress_level=1)
+    p = _run(["tesseract", "-", "-", "--tessdata-dir", MODELS, "-l", langs, "--psm", str(mode), "--dpi", str(int(72 * scale)), "-c", "tessedit_create_tsv=1"], input=b.getvalue(), capture_output=True, env={**os.environ, "OMP_THREAD_LIMIT": "1"})
+    rows = csv.DictReader(io.StringIO(p.stdout.decode("utf8", "ignore")), delimiter="\t", quoting=csv.QUOTE_NONE) if not p.returncode else ()
+    return [(r["text"].strip(), *(int(r[k]) / scale for k in ("left", "top", "width", "height")), float(r["conf"]), (r["block_num"], r["par_num"], r["line_num"])) for r in rows if r.get("level") == "5" and (r.get("text") or "").strip()]
+
+
 def read(image, scale):
     """image: PIL picture of the page at `scale` pixels per point -> (letters, confidence 0-100)"""
-    b = io.BytesIO(); image.convert("L").save(b, "PNG")
-    p = subprocess.run(["tesseract", "-", "-", "--tessdata-dir", MODELS, "-l", "eng+hin", "--psm", "3", "--dpi", str(int(72 * scale)), "-c", "tessedit_create_tsv=1"], input=b.getvalue(), capture_output=True, timeout=55, env={**os.environ, "OMP_THREAD_LIMIT": "1"})
-    if p.returncode: return [], 0
-    # English first: with Hindi first, Tesseract loses the digit 1 (1974 became 974)
+    import numpy as np
     lines = {}
-    for r in csv.DictReader(io.StringIO(p.stdout.decode("utf8", "ignore")), delimiter="\t", quoting=csv.QUOTE_NONE):
-        t = (r.get("text") or "").strip()
-        if r.get("level") != "5" or not t: continue
-        if not re.search(r"\w|[\u0900-\u097f]", t) and float(r["conf"]) < 60 or len(t) == 1 and float(r["conf"]) < 30: continue  # specks and stamps
-        x, y, w, h = (int(r[k]) / scale for k in ("left", "top", "width", "height"))
-        lines.setdefault((r["block_num"], r["par_num"], r["line_num"]), []).append((t, x, y, w, h, float(r["conf"])))
+    for t, x, y, w, h, sure, line in words(np.asarray(image.convert("L")), scale):
+        if not re.search(r"\w|[\u0900-\u097f]", t) and sure < 60 or len(t) == 1 and sure < 30: continue  # specks and stamps
+        lines.setdefault(line, []).append((t, x, y, w, h, sure))
     if not lines: return [], 0
     height = lambda ws: st.median(w[4] for w in ws if len(w[0]) > 1) if any(len(w[0]) > 1 for w in ws) else st.median(w[4] for w in ws)
     sizes = {k: height(ws) * .82 for k, ws in lines.items()}

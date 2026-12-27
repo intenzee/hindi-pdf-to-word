@@ -90,7 +90,7 @@ class Line:
 @dataclass
 class Para:  # left, right, first and tabs are measured from base (and edge), the sides of the text area it sits in
     lines: list; align: str = "left"; left: float = 0; right: float = 0; first: float = 0; before: float = 0; pitch: float = 0; rule: str = ""; tabs: list = field(default_factory=list); y: float = 0
-    base: float | None = None; edge: float | None = None; shade: str | None = None
+    base: float | None = None; edge: float | None = None; shade: str | None = None; fixed: bool = False  # fixed: keep the line height whatever the font asks for (scans)
     x0 = property(lambda s: min(l.x0 for l in s.lines)); x1 = property(lambda s: max(l.x1 for l in s.lines)); bottom = property(lambda s: s.lines[-1].y + s.lines[-1].size * .25)
 
 
