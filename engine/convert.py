@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import pdfplumber, pypdfium2 as pdfium
 from pdfminer.pdfdocument import PDFPasswordIncorrect
 from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from . import layout, legacy, ocr, scan, word
 
 OCR_PAGES = int(os.getenv("OCR_PAGES", "10"))  # reading a picture takes seconds, so cap it per file
@@ -41,25 +42,32 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             elif legacy.doubtful(text) and not any(kinds[c["fontname"]] == "legacy" for c in used): odd.append((i + 1, text))
             fixed += any(kinds[c["fontname"]] == "legacy" for c in used)
         if odd and ocr.ready():  # read one doubtful page as a picture and see whether its hidden text agrees
-            p, text = odd[0]; words, sure = ocr.read(img[p - 1].render(scale=3).to_pil(), 3)
+            p, text = odd[0]
+            try: words, sure = ocr.read(img[p - 1].render(scale=3).to_pil(), 3)
+            except ocr.TooSlow: words, sure = [], 0
             a, b = (set(re.findall("[\u0900-\u0963]{2,}", t)) for t in (" ".join(c["text"] for c in words), text))
             if sure > 70 and len(a) > 30 and len(a & b) / len(a) < .7: hurt += [p for p, _ in odd]
         picture = set(scans); shrink = lambda p: max(img[p - 1].get_size()) / 842 if p in picture and max(img[p - 1].get_size()) > 1200 else 1
-        bad = sorted(scans + old + hurt); seen, turns = {}, {}; whole = []  # whole: artwork shown as it is, its words not typed
+        bad = sorted(scans + old + hurt); seen, turns, slow = {}, {}, []; whole = []  # whole: artwork shown as it is, its words not typed
         if bad and ocr.ready():
             def shoot(p):  # 300 dots an inch; phone apps save pages metres wide, which are read as A4
                 big = max(img[p - 1].get_size()); k = 3508 / big if p in scans and big > 1200 else 300 / 72 if big < 1100 else 2; pic = img[p - 1].render(scale=k).to_pil(); turns[p] = scan.turned(pic) if p in scans else 0; return p, pic.rotate(turns[p], expand=True) if turns[p] else pic, k * shrink(p)
-            shots = [shoot(p) for p in bad[:OCR_PAGES]]
-            with ThreadPoolExecutor(int(os.getenv("OCR_THREADS", "2"))) as pool: got = list(pool.map(lambda s: (s[0], *(scan.read(s[1], s[2]) if s[0] in scans else (None, *ocr.read(s[1], s[2])))), shots))
+            lock = Lock()
+            def look(p):
+                with lock: _, pic, k = shoot(p)  # pdfium does one thing at a time, and only pages being read are held in memory
+                try: return (p, *scan.read(pic, k)) if p in scans else (p, None, *ocr.read(pic, k))
+                except ocr.TooSlow: slow.append(p); return p, None, [], 0
+            with ThreadPoolExecutor(int(os.getenv("OCR_THREADS", "2"))) as pool: got = list(pool.map(look, bad[:OCR_PAGES]))
             for p, made, words, sure in got:
                 if made and len(words) >= 8 and sure >= 45: seen[p] = made; whole += [p] * (len(made) == 1 and isinstance(made[0], layout.Picture)); continue
                 if made is None and sum(c["text"] != " " for c in words) >= 8 and sure >= 55:
                     if p in hurt + old: layout.baselines(pdf.pages[p - 1]); ocr.borrow_style(words, pdf.pages[p - 1].chars)
                     seen[p] = words
             scans, old, hurt = ([p for p in g if p not in seen] for g in (scans, old, hurt)); bad = sorted(scans + old + hurt); kinds["ocr"] = "plain"
-        if len(bad) == n: raise CannotConvert("scan" if len(scans) >= n / 2 else "old_font" if len(old) >= n / 2 else "damaged", pages=n)
+        if len(bad) == n and not slow: raise CannotConvert("scan" if len(scans) >= n / 2 else "old_font" if len(old) >= n / 2 else "damaged", pages=n)
         for code, pg in (("scan", scans), ("old_font", old), ("damaged", hurt)):
-            if pg: warn.append(dict(code=code, pages=pg))
+            if pg := [p for p in pg if p not in slow]: warn.append(dict(code=code, pages=pg))
+        if slow: warn.append(dict(code="slow", pages=sorted(slow)))
         for i, page in enumerate(pdf.pages):
             shot = []
             def render(box, i=i, shot=shot):

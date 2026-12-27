@@ -4,14 +4,24 @@ import csv, io, os, pathlib, re, shutil, statistics as st, subprocess
 
 MODELS = os.getenv("TESSDATA", str(pathlib.Path(__file__).parents[1] / "models"))
 
+LIMIT = float(os.getenv("OCR_SECONDS", "55"))  # for one run of the reader
+
+
+class TooSlow(Exception): pass
+
 
 def ready(): return bool(shutil.which("tesseract")) and (pathlib.Path(MODELS) / "hin.traineddata").exists()
 
 
+def _run(*a, **k):
+    try: return subprocess.run(*a, **k)
+    except subprocess.TimeoutExpired as e: raise TooSlow from e
+
+
 def read(image, scale):
     """image: PIL picture of the page at `scale` pixels per point -> (letters, confidence 0-100)"""
-    b = io.BytesIO(); image.convert("L").save(b, "PNG")
-    p = subprocess.run(["tesseract", "-", "-", "--tessdata-dir", MODELS, "-l", "eng+hin", "--psm", "3", "--dpi", str(int(72 * scale)), "-c", "tessedit_create_tsv=1"], input=b.getvalue(), capture_output=True, timeout=55, env={**os.environ, "OMP_THREAD_LIMIT": "1"})
+    b = io.BytesIO(); image.convert("L").save(b, "PNG", compress_level=1)
+    p = _run(["tesseract", "-", "-", "--tessdata-dir", MODELS, "-l", "eng+hin", "--psm", "3", "--dpi", str(int(72 * scale)), "-c", "tessedit_create_tsv=1"], input=b.getvalue(), capture_output=True, timeout=LIMIT, env={**os.environ, "OMP_THREAD_LIMIT": "1"})
     if p.returncode: return [], 0
     # English first: with Hindi first, Tesseract loses the digit 1 (1974 became 974)
     lines = {}
@@ -42,8 +52,8 @@ def _c(t, x0, x1, y, s): return dict(text=t, x0=x0, x1=max(x0, x1), top=y - s * 
 def words(gray, scale, mode=3, langs="eng+hin"):
     """Plain word boxes for engine/scan.py: (text, x, y, w, h, confidence, line)"""
     from PIL import Image
-    b = io.BytesIO(); Image.fromarray(gray).save(b, "PNG")
-    p = subprocess.run(["tesseract", "-", "-", "--tessdata-dir", MODELS, "-l", langs, "--psm", str(mode), "--dpi", str(int(72 * scale)), "-c", "tessedit_create_tsv=1"], input=b.getvalue(), capture_output=True, timeout=55, env={**os.environ, "OMP_THREAD_LIMIT": "1"})
+    b = io.BytesIO(); Image.fromarray(gray).save(b, "PNG", compress_level=1)
+    p = _run(["tesseract", "-", "-", "--tessdata-dir", MODELS, "-l", langs, "--psm", str(mode), "--dpi", str(int(72 * scale)), "-c", "tessedit_create_tsv=1"], input=b.getvalue(), capture_output=True, timeout=LIMIT, env={**os.environ, "OMP_THREAD_LIMIT": "1"})
     rows = csv.DictReader(io.StringIO(p.stdout.decode("utf8", "ignore")), delimiter="\t", quoting=csv.QUOTE_NONE) if not p.returncode else ()
     return [(r["text"].strip(), *(int(r[k]) / scale for k in ("left", "top", "width", "height")), float(r["conf"]), (r["block_num"], r["par_num"], r["line_num"])) for r in rows if r.get("level") == "5" and (r.get("text") or "").strip()]
 

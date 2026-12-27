@@ -95,3 +95,17 @@ def test_dotted_blank_is_found():
     g = _page()
     for x in range(100, 400, 8): g[200:203, x:x + 3] = 0
     (x, _, w), = scan._dots(g, 2); assert abs(x - 50) < 2 and abs(w - 148) < 5 and (g == 255).all()
+
+
+@needs_reader
+def test_reader_out_of_time_keeps_the_page_as_a_picture(monkeypatch):
+    monkeypatch.setattr(ocr, "LIMIT", .05); r = convert((HERE / "scan_strips.pdf").read_bytes())
+    assert r.warnings == [dict(code="slow", pages=[1])] and r.read_pages == [] and len(Document(io.BytesIO(r.docx)).inline_shapes) == 1
+
+
+def test_dense_page_is_cut_at_its_gutters():
+    g = _page(1200, 900)
+    for x in (60, 480):
+        for y in range(60, 1100, 24): g[y:y + 12, x:x + 360] = 0
+    boxes = scan._pieces(g, 2); assert len(boxes) >= 2 and all(b[2] <= 226 or b[0] >= 205 for b in boxes)
+    assert sum((g[int(b[1] * 2):int(b[3] * 2), int(b[0] * 2):int(b[2] * 2)] == 0).sum() for b in boxes) == (g == 0).sum()

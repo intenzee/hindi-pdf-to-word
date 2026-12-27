@@ -282,6 +282,36 @@ def _tidy(ws):
     return out
 
 
+def _pieces(page, k):
+    """Cut a dense page at its blank gutters and bands -> boxes with a fair share of the print each"""
+    ink = cv2.resize((page < 150).astype(np.float32), None, fx=1 / k, fy=1 / k, interpolation=cv2.INTER_AREA) > .08; share = max(1, ink.sum() / 6); out = []; todo = [(0, 0, ink.shape[1], ink.shape[0])]
+    while todo:
+        x0, y0, x1, y1 = todo.pop(); z = ink[y0:y1, x0:x1]
+        if not z.any(): continue
+        best = None
+        if z.sum() > share:
+            for axis, least in ((0, 7), (1, 5)):  # gutters first: a band across all columns is rarer
+                blank = np.r_[False, z.sum(axis) <= (.004 * z.shape[axis] if axis == 0 else 0), False]; e = np.flatnonzero(np.diff(blank.astype(int))); total = z.sum()
+                for a, b in zip(e[::2], e[1::2]):
+                    m = (a + b) // 2; part = (z[:, :m] if axis == 0 else z[:m]).sum() / total
+                    if b - a >= least and .08 < part < .92 and (best is None or b - a > best[0]): best = (b - a, axis, m)
+        if not best: out.append((x0, y0, x1, y1))
+        elif best[1] == 0: todo += [(x0 + best[2], y0, x1, y1), (x0, y0, x0 + best[2], y1)]
+        else: todo += [(x0, y0 + best[2], x1, y1), (x0, y0, x1, y0 + best[2])]
+    return out
+
+
+def _page(page, k):
+    """All words of a page. A dense page is read in pieces, two at a time, so that no single run takes too long"""
+    small = cv2.resize(page, None, fx=1.5 / k, fy=1.5 / k, interpolation=cv2.INTER_AREA); dense = cv2.connectedComponents((small < 170).astype(np.uint8))[0] > 2600
+    boxes = _pieces(page, k) if dense else []
+    if len(boxes) < 2: return ocr.words(page, k)
+    def one(n):
+        x0, y0, x1, y1 = boxes[n]; z = page[int(y0 * k):int(y1 * k), int(x0 * k):int(x1 * k)]
+        return [(w[0], w[1] - 6 + x0, w[2] - 6 + y0, *w[3:6], (f"piece{n}", *w[6])) for w in ocr.words(cv2.copyMakeBorder(z, *[int(6 * k)] * 4, cv2.BORDER_CONSTANT, value=255), k)]
+    with ThreadPoolExecutor(2) as pool: return [w for v in pool.map(one, range(len(boxes))) for w in v]
+
+
 def _stack(tabs, text, k):
     """Small table cells confuse a page reader: cut them out and stack them in one tall strip -> (page without them, strip, places, dashes)"""
     todo = [c for t in tabs if len(t.cells) > 5 for c in t.cells if c[2] - c[0] < .45 * text.shape[1] / k and c[3] - c[1] < 90]; strip, spots, dashes, y, page = [], [], [], int(6 * k), text.copy()
@@ -430,7 +460,7 @@ def read(image, k):
     leaders = _dots(text, k); ink &= text < 150 if leaders else True
     page, big, spots, dashes = _stack(tabs, text, k)
     with ThreadPoolExecutor(2) as pool:
-        cut = spots[len(spots) // 2][0] - int(5 * k) if spots else 0; parts = [pool.submit(ocr.words, z, k, 6) for z in ((big[:cut], big[cut:]) if spots else ())]; ws = ocr.words(page, k)
+        cut = spots[len(spots) // 2][0] - int(5 * k) if spots else 0; parts = [pool.submit(ocr.words, z, k, 6) for z in ((big[:cut], big[cut:]) if spots else ())]; ws = _page(page, k)
         cw = _cells(tabs, parts[0].result() + [(*w[:2], w[2] + cut / k, *w[3:6], ("low", *w[6])) for w in parts[1].result()], big, spots, k) + dashes if spots else []
     if not ws and not cw: return [], [], 0
     ws = ws + cw
