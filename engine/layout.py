@@ -35,7 +35,7 @@ class Span:
 
 @dataclass
 class Seg:  # a stretch of text with no big gap in it
-    x0: float; x1: float; y: float; size: float; spans: list; chars: list = field(default_factory=list)
+    x0: float; x1: float; y: float; size: float; spans: list; chars: list = field(default_factory=list); near: bool = False  # near: only one stretched space before it
 
 
 @dataclass
@@ -373,7 +373,7 @@ def _seg(run):
 
 def _runs(chars, kinds):
     """Letters in writing order -> stretches with no big gap."""
-    seen, runs, cur, ink, blanks = {}, [], None, None, 0  # ink: last printed letter; blanks: spaces typed since
+    seen, runs, cur, ink, blanks, spaces = {}, [], None, None, 0, 0  # ink: last printed letter; blanks: spaces typed since
     for c in chars:
         if not c["text"] or c["size"] <= 1: continue
         y, space = c["_y"], c["text"].isspace()
@@ -385,12 +385,13 @@ def _runs(chars, kinds):
         if space: blanks += 1
         else: ink, blanks = c, 0
         if cur and not wide and abs(cur[-1]["_y"] - y) < c["size"] * .18 and -c["size"] * 1.6 < c["x0"] - cur[-1]["x1"] < c["size"] * (1.5 if cur[-1]["text"].isspace() else 1.0): cur.append(c)
-        else: cur = [c]; runs.append(cur)
+        else: cur = [c]; runs.append(cur); c["_near"] = spaces == 1 or not spaces and wide
+        spaces = spaces + 1 if space else 0
     segs = []
     for r in runs:
         while r and r[-1]["text"].isspace(): r.pop()
         while r and r[0]["text"].isspace(): r.pop(0)
-        if r: segs.append(_seg(r))
+        if r: segs.append(_seg(r)); segs[-1].near = r[0].get("_near", False)
     return segs
 
 
@@ -470,7 +471,7 @@ def _blanks(segs, rules, box):
     return out
 
 
-def _lines(segs):
+def _lines(segs, left=0, right=9999):
     lines = []
     for s in sorted(segs, key=lambda s: (s.y, s.x0)):
         for l in reversed(lines[-4:]):
@@ -479,6 +480,7 @@ def _lines(segs):
     for l in lines:
         l.segs.sort(key=lambda s: s.x0); gaps = [b.x0 - a.x1 for a, b in zip(l.segs, l.segs[1:])]
         even = len(gaps) >= 3 and max(gaps) < 2.6 * l.size and max(gaps) < 1.8 * min(gaps)  # one justified line set word by word
+        even = even or right - left < 260 and l.x0 - left < 6 and right - l.x1 < 6 and len(l.segs) > 1 and all(s.near for s in l.segs[1:])  # words pushed apart in a narrow cell
         joined = [l.segs[0]]
         for s in l.segs[1:]:
             p = joined[-1]
@@ -687,7 +689,7 @@ def _loose(rows, gaps, left, right, ctx):
     x0 = min(l.x0 for l in rows); x1 = max(l.x1 for l in rows); starts = []
     for a, b in gaps:
         after = [s.x0 for l in rows for s in l.segs if s.x0 >= b - 1]; starts.append(max((a + b) / 2, min(after, default=b) - 6))
-    xs = [min(x0, left if x0 - left < 6 else x0) - 3] + starts + [max(x1 + 4, min(right, x1 + 40))]
+    xs = [min(x0, left if x0 - left < 6 else x0) - 3] + starts + [max(x1 + 8, min(right, x1 + 40))]
     cols = lambda l: {max(i for i in range(len(xs) - 1) if s.x0 >= xs[i] - 2 or i == 0) for s in l.segs}
     steps = [b.y - a.y for a, b in zip(rows, rows[1:])]; low = min(steps, default=0); groups = [[rows[0]]]
     for p, l in zip(rows, rows[1:]):
@@ -812,7 +814,7 @@ def arrange(segs, objs, box, ctx, depth=0, sides=None):
 def _text(segs, left, right, ctx, depth):
     out = []
     if not segs: return out
-    lines = _write(_lines(segs), ctx)
+    lines = _write(_lines(segs, left, right) if depth == 1 else _lines(segs), ctx)
     if not lines: return out
     for kind, got in _unruled(lines, left, right, ctx) if depth != 1 else [("text", lines)]: out += [got] if kind == "table" else _paras(got, left, right, ctx, depth == 1)
     return out
@@ -839,6 +841,7 @@ def page_blocks(page, kinds, render=None, chars=None):
     chars = list(page.chars if chars is None else chars); turned = [c for c in chars if not c.get("upright", True)]
     seen = [c for c in chars if c.get("upright", True) and -1 < (c["x0"] + c["x1"]) / 2 < W + 1 and -1 < c["_y"] < H + 6]
     if any(c.get("render_mode") == 3 for c in seen) and sum(c.get("render_mode") != 3 for c in seen) > 30: seen = [c for c in seen if c.get("render_mode") != 3]
+    if sum(c.get("render_mode") == 3 for c in seen) > .7 * len(seen): _calm(seen)
     k = ink(page) if len(page.rects) + len(page.lines) + len(page.curves) < 60000 else Ink([], [], [], [])
     k.h = [b for b in k.h if b[1] > 0 and b[0] < W and 0 <= b[2] <= H]; k.v = [b for b in k.v if b[1] > 0 and b[0] < H and 0 <= b[2] <= W]
     on = lambda c, b: b[0] <= c["x0"] + 1 and c["x1"] <= b[2] + 2 and b[1] <= c["_y"] - 1 <= b[3]; plain = []
@@ -911,6 +914,15 @@ def page_blocks(page, kinds, render=None, chars=None):
     out = fill(None, (0, 0, W, H), 0)
     _page_rules(out, held[None][3], frame, W)
     out.sort(key=lambda b: b.y - (b.pitch if isinstance(b, Para) else 0)); return out, frame
+
+
+def _calm(chars):
+    """Text hidden behind a scan has a size of its own for every word. Give each line one size, and the body one size."""
+    rows = defaultdict(list)
+    for c in chars: rows[round(c["_y"] / 4)].append(c)
+    size = {k: st.median(c["size"] for c in r) for k, r in rows.items()}; body = st.median(size[k] for k, r in rows.items() for _ in r)
+    for k, r in rows.items():
+        for c in r: c["size"] = body if .6 * body < size[k] < 1.45 * body else size[k]
 
 
 def _tick(g):

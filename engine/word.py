@@ -63,6 +63,7 @@ def _plan(b, width):
                 n = _rows_needed(b, width, 96); b.squeeze = 96
                 if n <= had: break
             nat = max(map(_tall, ss))
+    b.risk = max(0, _rows_needed(b, width, (b.squeeze or 100) + 1.5) - n)  # lines a small difference in fonts would add
     b.n = n; b.exact = b.pitch < nat - .2
     if b.exact: b.pitch = max(b.pitch, .92 * nat if had == 1 else .84 * nat)
     b.drop = min(max(map(_drop, ss)), b.pitch * .3)
@@ -131,11 +132,11 @@ def _thin(gap=0, **k): return P(line=max(1, gap), exact=True, **k)
 _JOIN = re.compile("^[\u0900-\u0903\u093a-\u094f]")
 
 
-def _para(b, out, shift, page_no=None):
+def _para(b, out, shift, page_no=None, slack=0):
     """shift: how far the paragraph's own area starts from the left (and right) of the place it is put."""
     p = P(line=b.pitch, exact=b.exact, left=b.left + shift[0], right=b.right + shift[1], first=b.first, align=b.align, rule=b.rule, shade=b.shade)
     if b.align in ("center", "right") : p.left, p.right, p.first = (max(0, b.left) + shift[0], max(0, b.right) + shift[1], 0)
-    stops = [t for t in b.tabs if t > b.left + 1 or b.first >= 0]
+    if slack and len(b.lines) == 1 and b.align == "left": p.right = min(p.right, 0) - slack  # a line that just fitted must not wrap over a hair
     p.tabs = [(t + shift[0], "left", "") for t in b.tabs if not (b.first < 0 and abs(t - b.left) < 1)]
     runs = []; lines = b.lines
     for i, l in enumerate(lines):
@@ -154,24 +155,24 @@ def _para(b, out, shift, page_no=None):
 
 
 # ---------- blocks ----------
-def _height(b, width):
+def _height(b, width, slack=0):
     """Plan a block and tell how tall it will be."""
-    if isinstance(b, Para): return _plan(b, width if b.base is None or b.edge is None else b.edge - b.base)
+    if isinstance(b, Para): return _plan(b, (width if b.base is None or b.edge is None else b.edge - b.base) + (slack if len(b.lines) == 1 else 0))
     if isinstance(b, Picture): b.top, b.end = b.y, b.bottom; return b.h
     if isinstance(b, Columns):
         b.top, b.end = b.y, b.bottom; return max(_stack(c, x1 - x0, b.y) for c, (x0, x1) in zip(b.parts, b.xs))
-    b.top, b.end = b.y, b.bottom; k = min(1, width / sum(b.widths)) if sum(b.widths) > width + 30 else 1; b.w = [w * k for w in b.widths]; b.pad = _padding(b); rows = list(b.heights) or [0] * len(b.rows); tall = []
+    b.top, b.end = b.y, b.bottom; k = min(1, width / sum(b.widths)) if sum(b.widths) > width + 30 else 1; b.w = [w * k for w in b.widths]; b.pad = _padding(b); b.heights = [max(1, h - .5) for h in b.heights]; rows = list(b.heights) or [0] * len(b.rows); tall = []
     for i, row in enumerate(b.rows):
         for j, cell in enumerate(row):
             if not cell: continue
-            bs, cs, rs = cell[:3]; y0 = b.y + sum(rows[:i]) if b.heights else None
+            bs, cs, rs = cell[:3]; y0 = b.y + sum(b.heights[:i]) + i * .5 if b.heights else None
             h = _stack(bs, sum(b.w[j:j + cs]) - 2 * _cell_pad(b, cell, j), y0)
             had = sum(b.heights[i:i + rs]) - .6 if b.heights else 0
             if had and had < h < had * 1.2 + 3: _shrink(bs, h - had - 2); h = max(had, _sum(bs) if all(isinstance(q, Para) for q in bs) else h)
-            if rs == 1: rows[i] = max(rows[i], h + .5)
+            if rs == 1: rows[i] = max(rows[i], h)
             else: tall.append((i, rs, h))
     for i, rs, h in tall: rows[i + rs - 1] += max(0, h - sum(rows[i:i + rs]))
-    b.tall = rows; return sum(rows)
+    b.tall = [r + .5 for r in rows]; return sum(b.tall) + .5
 
 
 def _padding(b):
@@ -216,7 +217,7 @@ def _emit(bs, out, left, right, tail=False):
         else:
             shift = (b.base - left if b.base is not None else 0, right - b.edge if b.edge is not None else 0)
             if b.align == "center" and abs(shift[0] - shift[1]) < 6 and not b.left and not b.right: shift = (0, 0)
-            p = _para(b, out, shift); p.before = b.before
+            p = _para(b, out, shift, None, 0 if tail else 6); p.before = b.before
             if p.shade and p.before > 1.5 and got and isinstance(got[-1], P) and got[-1].shade: got.append(_thin(p.before)); p.before = 0  # else Word colours the gap too
             got.append(p)
     pins = "".join(g[1] for g in got if isinstance(g, tuple)); got = [g for g in got if not isinstance(g, tuple)]
@@ -258,7 +259,7 @@ def _table(b, out, left):
             bs, cs, rs, shade = cell[:4]; more = cell[4] if len(cell) > 4 else {}; w = sum(b.w[j:j + cs]); edges = more.get("edges"); tcb = shd = ""
             if edges and any(e != base for e in edges): tcb = "<w:tcBorders>" + "".join(_edge(e, s) for e, s in zip(edges, _SIDES)) + "</w:tcBorders>"
             if shade: shd = f'<w:shd w:val="clear" w:color="auto" w:fill="{shade}"/>'
-            h = sum(b.tall[i:i + rs]); va = _stand(bs, h, b.y + sum(b.heights[:i]) if b.heights else None, sum(b.heights[i:i + rs]) if b.heights else 0) if not more.get("turn") else "center"
+            h = sum(b.tall[i:i + rs]); va = _stand(bs, h, b.y + sum(b.heights[:i]) + i * .5 if b.heights else None, sum(b.heights[i:i + rs]) if b.heights else 0) if not more.get("turn") else "center"
             if va != "top" and bs: bs[0].before = 0
             pad = _cell_pad(b, cell, j); a = xs[j] + pad; parts = _emit(bs, out, a, xs[j + cs] - pad, True) or [P()]
             mar = f'<w:tcMar><w:left w:w="{tw(pad)}" w:type="dxa"/><w:right w:w="{tw(pad)}" w:type="dxa"/></w:tcMar>' if pad < b.pad - .3 else ""
@@ -350,6 +351,25 @@ def _sides(g):
     return max(8, min(a for a, _ in xs)), min(g["width"] - 8, max(b for _, b in xs))
 
 
+def _fit_paper(g):
+    """Word allows paper up to 22 inches. Scans often claim to be far bigger; bring them back to a normal sheet."""
+    big = max(g["width"], g["height"])
+    if big <= 1580: return
+    k = max(842 / big, min(1580 / big, 9 / _usual([g])[1])); seen = set()
+    def walk(o):
+        if isinstance(o, (list, tuple)): [walk(x) for x in o]; return
+        if not hasattr(o, "__dataclass_fields__") or id(o) in seen: return
+        seen.add(id(o))
+        for f, v in list(vars(o).items()):
+            if f in ("chars", "data"): continue
+            if isinstance(v, float) or isinstance(v, int) and not isinstance(v, bool): setattr(o, f, v * k)
+            elif f in ("tabs", "widths", "heights"): setattr(o, f, [x * k for x in v])
+            elif f == "xs": o.xs = [(a * k, b * k) for a, b in v]
+            else: walk(v)
+    walk(g["blocks"])
+    for f in ("width", "height", "left", "right", "top", "bottom"): g[f] *= k
+
+
 def build(pages) -> bytes:
     """pages: list of dict(width, height, blocks, border, left, right, top, bottom)"""
     d = Document(); body = d._body._body
@@ -358,6 +378,7 @@ def build(pages) -> bytes:
         for b in g["blocks"]:
             if isinstance(b, Para) and b.base is None: b.base, b.edge = g["left"], g["right"]
             if isinstance(b, Table) and not b.x0: b.x0 = g["left"]
+    for g in pages: _fit_paper(g)
     out = Out(d); out.face, out.size = _usual(pages); _styles(d, out)
     bands = _bands(pages); start = _numbers(pages, bands); sides = [_sides(g) for g in pages]
     for i, g in enumerate(pages):  # pages whose margins nearly agree share them
@@ -366,16 +387,21 @@ def build(pages) -> bytes:
     parts, last = [], None  # parts: Word pieces in order; last: settings of the section being filled
     for i, g in enumerate(pages):
         head, foot = bands[i]; W, H = g["width"], g["height"]; width = g["R"] - g["L"]; no = str(i + start) if start is not None else None
-        for b in head + foot: _plan(b, width)
+        for q in (head, foot): _stack(q, width, None)
         bs = [b for b in g["blocks"]]; _stack(bs, width, 0); tops = [b.top for b in bs if not getattr(b, "floating", False)]
         low = min((b.top for b in foot), default=H); floor = min(low - 1, H - 9); top = max(8, min(tops, default=40)); g["top_"] = top
         if head: top = max(top, max(b.end for b in head) + 1)
         used = _stack(bs, width, top); room = floor - top - 3
         end = max([b.end for b in bs if not getattr(b, "floating", False)] + [0])
         if LOG is not None: LOG.append((i + 1, round(used), round(room), round(top), round(floor)))
+        used += _risk(bs) + .004 * used
         if used > room: _shrink(bs, used - room)
+        for _ in range(4):  # still too much: smaller letters, as a last resort
+            if _sum(bs) + _risk(bs) <= room + 3: break
+            _smaller(bs); used = _stack(bs, width, top) + _risk(bs)
+            if used > room: _shrink(bs, used - room)
         look = lambda ps: "".join(_band_xml(b, out, g, no) for b in ps); h, f = look(head), look(foot)
-        key = dict(W=W, H=H, L=g["L"], R=g["R"], border=bool(g["border"]), head=h, foot=f, hy=max(8, min((b.top for b in head), default=20)), fy=max(8, H - max((b.end for b in foot), default=H - 20)), floor=floor, top=top)
+        key = dict(W=W, H=H, L=g["L"], R=g["R"], border=bool(g["border"]), head=h, foot=f, hy=max(8, min((b.top for b in head), default=8)) if head else 6, fy=max(8, H - max(b.end for b in foot)) if foot else 6, floor=floor, top=top)
         got = _emit(bs, out, g["L"], g["R"])
         joins = last and all(abs(key[k] - last[k]) < 3 for k in ("W", "H", "L", "R", "hy", "fy")) and all(key[k] == last[k] for k in ("border", "head", "foot"))
         if joins and got:
@@ -399,13 +425,14 @@ def build(pages) -> bytes:
 
 def _shrink(bs, over):
     """Take the excess out of the gaps first, then out of the line spacing."""
+    for c in (b for b in bs if isinstance(b, Columns)): c.room = max(_sum(q) + _risk(q) for q in c.parts) - over
     over += 2; gaps = sum(b.before for b in bs if b.before > 3); k = min(1, over / gaps) if gaps else 0
     for b in bs:
         if b.before > 3: b.before -= b.before * k * (.999 if k < 1 else .9)
     over -= gaps * min(k, .9 if k == 1 else 1)
     for c in (b for b in bs if isinstance(b, Columns)):
         for part in c.parts:
-            more = _sum(part) - (c.bottom - c.y) + min(0, over)
+            more = _sum(part) + _risk(part) - c.room
             if more > 0: _shrink(part, more)
     if over > 1:
         ps = [b for b in bs if isinstance(b, Para)]; tall = sum(b.n * b.pitch for b in ps); q = max(.82, 1 - over / tall) if tall else 1
@@ -417,7 +444,18 @@ def _shrink(bs, over):
             if over < 1: break
 
 
-def _sum(bs): return sum(b.before + (b.n * b.pitch if isinstance(b, Para) else sum(b.tall) if isinstance(b, Table) else b.bottom - b.y) for b in bs if not getattr(b, "floating", False))
+def _smaller(bs):
+    for b in bs:
+        if isinstance(b, Para):
+            for s in _spans(b): s.size = max(6, _size(s) - .5)
+        elif isinstance(b, Table): b.heights = [h * .95 for h in b.heights]; [_smaller(c[0]) for row in b.rows for c in row if c]
+        elif isinstance(b, Columns): [_smaller(c) for c in b.parts]
+
+
+def _sum(bs): return sum(b.before + (b.n * b.pitch if isinstance(b, Para) else sum(b.tall) if isinstance(b, Table) else max(map(_sum, b.parts)) if isinstance(b, Columns) else b.bottom - b.y) for b in bs if not getattr(b, "floating", False))
+
+
+def _risk(bs): return max([min(2, .6 * sum(b.risk for b in bs if isinstance(b, Para))) * 14] + [_risk(c) for b in bs if isinstance(b, Columns) for c in b.parts])
 
 
 def _needs(t):
@@ -430,7 +468,7 @@ def _needs(t):
 
 
 def _band_xml(b, out, g, no):
-    p = _para(b, out, (b.base - g["L"], g["R"] - b.edge), no); return p.xml()
+    p = _para(b, out, (b.base - g["L"], g["R"] - b.edge), no, 6); p.before = b.before; return p.xml()
 
 
 def _columns(c, out):
@@ -439,7 +477,7 @@ def _columns(c, out):
         q = _emit(bs, out, a, b)
         if i:
             if not q or not isinstance(q[0], P): q.insert(0, _thin())
-            q[0].runs = '<w:r><w:br w:type="column"/></w:r>' + q[0].runs; q[0].before = 0
+            q[0].runs = '<w:r><w:br w:type="column"/></w:r>' + q[0].runs
         got += q
     return got
 
@@ -462,7 +500,7 @@ def _write(d, body, parts, start):
     def band(tag, xml):
         if (tag, xml) not in made:
             word = "header" if tag == "hdr" else "footer"; name = PackURI(f"/word/{word}{len(made) + 1}.xml")
-            made[tag, xml] = d.part.relate_to(Part(name, f"application/vnd.openxmlformats-officedocument.wordprocessingml.{word}+xml", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{tag} {NS}>{xml or "<w:p/>"}</w:{tag}>'.encode(), d.part.package), RT.HEADER if tag == "hdr" else RT.FOOTER)
+            made[tag, xml] = d.part.relate_to(Part(name, f"application/vnd.openxmlformats-officedocument.wordprocessingml.{word}+xml", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{tag} {NS}>{xml or _thin().xml()}</w:{tag}>'.encode(), d.part.package), RT.HEADER if tag == "hdr" else RT.FOOTER)
         return made[tag, xml]
     any_band = any(isinstance(p, tuple) and (p[1]["head"] or p[1]["foot"]) for p in parts); out, tail, fresh, n = [], [], True, 0
     secs = [p for p in parts if isinstance(p, tuple)]
