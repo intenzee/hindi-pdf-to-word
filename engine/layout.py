@@ -72,6 +72,11 @@ class Picture:
     x1 = property(lambda s: s.x0 + s.w)
 
 
+@dataclass
+class Note(Picture):  # words in the margin beside the text
+    blocks: list = field(default_factory=list)
+
+
 def _color(c):
     try: c = tuple(float(v) for v in (c if isinstance(c, (tuple, list)) else (c,)))
     except (TypeError, ValueError): return None
@@ -823,6 +828,24 @@ def _columns(items, box):
     flush(); return out
 
 
+def _side_notes(segs):
+    """Small notes printed in the margin beside the text, as in Acts. -> [lines of one note, ...]"""
+    if len(segs) < 20: return []
+    notes = []
+    size = Counter(round(s.size * 2) / 2 for s in segs for _ in s.chars).most_common(1)[0][0]; wide = max(s.x1 for s in segs) - min(s.x0 for s in segs)
+    for far, near, out in (("x1", "x0", 1), ("x0", "x1", -1), ("x1", "x0", 1)):  # notes on the right, on the left, then a few more on the right
+        for x, n in Counter(round(getattr(s, near)) for s in segs if s.size <= .93 * size and s.x1 - s.x0 < .24 * wide).most_common(3):
+            got = [s for s in segs if s.size <= .93 * size and (getattr(s, near) - x) * out > -4 and s.x1 - s.x0 < .24 * wide]; ids = set(map(id, got)); rest = [s for s in segs if id(s) not in ids]
+            ends = [getattr(s, far) for s in rest]; side = [e for e in ends if 0 < (x - e) * out < 30]
+            if n < (1 if notes else 3) or len(got) > .6 * len(rest) or len(side) < max(6, .3 * len(rest)) or sum((e - x) * out > 2 for e in ends) > .12 * len(rest): continue
+            segs, old = rest, len(notes)
+            for s in sorted(got, key=lambda s: (s.y, s.x0)):
+                if len(notes) > old and s.y - notes[-1][-1].y < 2 * s.size: notes[-1].append(s)
+                else: notes.append([s])
+            break
+    return notes
+
+
 # ---------- everything in one area of the page ----------
 @dataclass
 class Area:
@@ -988,7 +1011,15 @@ def page_blocks(page, kinds, render=None, chars=None):
             if not words: return None if g.x1 - g.x0 > 30 or g.bottom - g.y > 30 else _tick(g)
         elif not words and nr * nc > 60: return None
         t = Table(grid, [b - a for a, b in zip(g.xs, g.xs[1:])], g.y, g.bottom, x0=g.x0, heights=[b - a for a, b in zip(g.ys, g.ys[1:])]); _column_sides(t); return t
+    notes = []
+    if not read:
+        notes = _side_notes(_runs(held[None][0], kinds))
+        if notes: gone = {id(c) for q in notes for s in q for c in s.chars}; held[None][0][:] = [c for c in held[None][0] if id(c) not in gone]
     out = fill(None, (0, 0, W, H), 0)
+    for p in out:  # a heading line that reaches past the text, to the page number
+        if notes and isinstance(p, Para) and len(p.lines) == 1 and p.edge is not None and p.x1 > p.edge + 3: p.edge = p.x1 + 2
+    for q in notes:
+        a, b = min(s.x0 for s in q), max(s.x1 for s in q) + 4; ps = _text(q, a, b, ctx, 1); out.append(Note(b"", a, b - a, q[-1].y - q[0].y + q[0].size, q[0].y - q[0].size, q[-1].y, floating=True, blocks=ps))
     _page_rules(out, held[None][3], frame, W)
     out.sort(key=lambda b: b.y - (b.pitch if isinstance(b, Para) else 0)); return out, frame
 

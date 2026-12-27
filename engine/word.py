@@ -8,7 +8,7 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml import parse_xml
 from docx.oxml.ns import nsdecls, qn
 from . import metrics
-from .layout import WHITE, Columns, Line, Para, Picture, Seg, Span, Table
+from .layout import WHITE, Columns, Line, Para, Picture, Note, Seg, Span, Table
 
 HINDI, LATIN = "Nirmala UI", "Times New Roman"
 LOG = None  # a list here collects the page plan, for checking
@@ -116,10 +116,11 @@ class Out:
 class P:
     """One Word paragraph, kept open so that a page or section break can still be added to it."""
     runs: str = ""; before: float = 0; line: float = 0; exact: bool = False; left: float = 0; right: float = 0; first: float = 0; align: str = "left"
-    rule: str = ""; shade: str | None = None; tabs: list = field(default_factory=list); new_page: bool = False; sect: str = ""; after: float = 0
+    rule: str = ""; shade: str | None = None; tabs: list = field(default_factory=list); new_page: bool = False; frame: str = ""; sect: str = ""; after: float = 0
     def xml(s):
         o = []
         if s.new_page: o.append("<w:pageBreakBefore/>")
+        if s.frame: o.append(s.frame)
         if s.rule: o.append("<w:pBdr>" + "".join(f'<w:{e} w:val="single" w:sz="6" w:space="1" w:color="auto"/>' for e in ("top", "bottom") if s.rule in (e, "both")) + "</w:pBdr>")
         if s.shade: o.append(f'<w:shd w:val="clear" w:color="auto" w:fill="{s.shade}"/>')
         if s.tabs: o.append("<w:tabs>" + "".join(f'<w:tab w:val="{k}"{lead} w:pos="{tw(t)}"/>' for t, k, lead in s.tabs) + "</w:tabs>")
@@ -212,9 +213,13 @@ def _stack(bs, width, top=None):
 
 def _emit(bs, out, left, right, tail=False):
     """Blocks to Word parts. left, right: the edges of the place they go to, in page coordinates."""
-    got = []
+    got, notes = [], []
     for b in bs:
-        if isinstance(b, Picture):
+        if isinstance(b, Note):
+            _stack(b.blocks, b.w, b.y)
+            for q in _emit(b.blocks, out, b.x0, b.x1, True):
+                if isinstance(q, P): q.frame = f'<w:framePr w:w="{tw(b.w)}" w:hSpace="0" w:wrap="around" w:vAnchor="page" w:hAnchor="page" w:x="{tw(b.x0)}" w:y="{tw(b.y)}"/>'; notes.append(q)
+        elif isinstance(b, Picture):
             if b.floating:
                 pin = out.picture(b, (b.x0, b.y)); got.append(("pin", pin)); continue
             mid = abs((b.x0 + b.x1) / 2 - (left + right) / 2) < 6; got.append(P(runs=out.picture(b), before=b.before, align="center" if mid else "left", left=0 if mid else max(0, b.x0 - left)))
@@ -234,6 +239,7 @@ def _emit(bs, out, left, right, tail=False):
         host = next((g for g in got if isinstance(g, P)), None)
         if host: host.runs = pins + host.runs
         else: got.insert(0, _thin(runs=pins))
+    if notes: at = next((i for i, g in enumerate(got) if isinstance(g, P)), len(got) - 1) + 1; got[at:at] = notes
     return got
 
 
