@@ -27,7 +27,8 @@ def _keep_render_mode():
     start = PDFPage.__init__
     def begin(self, *a, **k):  # readers show the crop box only; what lies outside it is not part of the page
         start(self, *a, **k); m, c = self.mediabox, self.cropbox; b = (max(m[0], c[0]), max(m[1], c[1]), min(m[2], c[2]), min(m[3], c[3]))
-        if b[2] - b[0] > 30 and b[3] - b[1] > 30 and max(abs(p - q) for p, q in zip(b, m)) > 1: self.mediabox = self.cropbox = b; self.attrs = {**self.attrs, "MediaBox": list(b), "CropBox": list(b)}
+        if b[2] - b[0] > 30 and b[3] - b[1] > 30 and max(abs(p - q) for p, q in zip(b, (0, 0, m[2], m[3]))) > 1:
+            z = [0, 0, b[2] - b[0], b[3] - b[1]]; self.mediabox = self.cropbox = b; self.attrs = {**self.attrs, "MediaBox": z, "CropBox": z}  # pdfplumber would add the corner back on
     PDFPage.__init__ = begin
 
     from pdfminer.pdfinterp import PDFPageInterpreter as I

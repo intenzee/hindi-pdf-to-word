@@ -167,7 +167,7 @@ def _letters_give_it_away(sample, sure=False):
 
 def _shree(letters):
     """क typed H$ and ट typed Q> give the Shree-Dev keys away whatever the font is called."""
-    t = "".join(letters); n = len(re.findall(r"H[$or]|[QRST]>", t)); return t.count("H$") > 1 and n > .015 * len(t)
+    t = "".join(letters); n = len(re.findall(r"H[$or]|[QRST]>", t)); w = t.split(); return t.count("H$") > 1 and n > .015 * len(t) and sum(x.lower() in _ENGLISH for x in w) < .1 * len(w)
 
 
 def _gibberish(t):
