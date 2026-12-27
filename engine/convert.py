@@ -44,9 +44,12 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             p, text = odd[0]; words, sure = ocr.read(img[p - 1].render(scale=3).to_pil(), 3)
             a, b = (set(re.findall("[\u0900-\u0963]{2,}", t)) for t in (" ".join(c["text"] for c in words), text))
             if sure > 70 and len(a) > 30 and len(a & b) / len(a) < .7: hurt += [p for p, _ in odd]
+        picture = set(scans); shrink = lambda p: max(img[p - 1].get_size()) / 842 if p in picture and max(img[p - 1].get_size()) > 1200 else 1
         bad = sorted(scans + old + hurt); seen = {}; whole = []  # whole: artwork shown as it is, its words not typed
         if bad and ocr.ready():
-            shots = [(p, img[p - 1].render(scale=300 / 72 if max(img[p - 1].get_size()) < 1100 else 2).to_pil(), 300 / 72 if max(img[p - 1].get_size()) < 1100 else 2) for p in bad[:OCR_PAGES]]
+            def shoot(p):  # 300 dots an inch; phone apps save pages metres wide, which are read as A4
+                big = max(img[p - 1].get_size()); k = 3508 / big if p in scans and big > 1200 else 300 / 72 if big < 1100 else 2; return p, img[p - 1].render(scale=k).to_pil(), k * shrink(p)
+            shots = [shoot(p) for p in bad[:OCR_PAGES]]
             with ThreadPoolExecutor(int(os.getenv("OCR_THREADS", "2"))) as pool: got = list(pool.map(lambda s: (s[0], *(scan.read(s[1], s[2]) if s[0] in scans else (None, *ocr.read(s[1], s[2])))), shots))
             for p, made, words, sure in got:
                 if made and len(words) >= 8 and sure >= 45: seen[p] = made; whole += [p] * (len(made) == 1 and isinstance(made[0], layout.Picture)); continue
@@ -69,13 +72,14 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
                 out.append(dict(width=W, height=H, blocks=[layout.Picture(pic, 15, W * k, H * k, 15, H)] if pic else [], border=False, left=15, right=W - 15, top=15, bottom=H - 15)); continue
             got = seen.get(i + 1); ready = got if got and not isinstance(got[0], dict) else None
             bs, border = (ready, False) if ready else layout.page_blocks(page, kinds, None if got and scan.covered(page) > .6 else render, got)
-            W, H = float(page.width), float(page.height)
+            W, H = (float(v) / (shrink(i + 1) if ready else 1) for v in (page.width, page.height))
             xs = [(s.x0, s.x1) for b in bs if isinstance(b, layout.Para) for l in b.lines for s in l.segs]
             tb = [b for b in bs if isinstance(b, layout.Table)]
             left = min([a for a, _ in xs] + [W - 20] + [t.x0 for t in tb if ready]) if xs or tb and ready else 50
             if tb and not xs and not ready: left = (W - min(W - 40, sum(tb[0].widths))) / 2
             right = max([b for _, b in xs] + [left + max((sum(t.widths) for t in tb), default=0)]) if xs or tb else W - 50
-            if ready and tb: right = max([b for _, b in xs] + [t.x0 + sum(t.widths) for t in tb])
+            if ready and not tb: right = scan.edge([b for _, b in xs]) if xs else W - 50
+            if ready and tb: right = max([scan.edge([b for _, b in xs])] + [t.x0 + sum(t.widths) for t in tb])
             ys = [b.y - (b.pitch if isinstance(b, layout.Para) else 0) for b in bs if not getattr(b, "floating", False)]
             out.append(dict(width=W, height=H, blocks=bs, border=border, left=max(14, left), right=min(W - 14, max(right, left + 100)), top=max(14, min(ys, default=50)), bottom=max([H - 50] + [b.y + b.pitch * len(b.lines) if isinstance(b, layout.Para) else b.bottom for b in bs if not getattr(b, "floating", False)])))
         if whole: warn.append(dict(code="scan", pages=whole))

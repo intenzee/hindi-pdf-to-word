@@ -147,9 +147,23 @@ def _tables(hs, vs, shape, k):
     return out
 
 
+def edge(ends):
+    """The right edge most lines share; a page number or scanner stamp further out does not count"""
+    ends = sorted(ends, reverse=True); return next((e for e in ends if sum(abs(e - q) < 7 for q in ends) >= max(2, len(ends) * .15)), ends[0]) if ends else 0
+
+
+def _dots(text, k):
+    """Dotted blanks to fill in: wiped from the picture and returned as (x, bottom, width) in points"""
+    small = np.zeros(text.shape, np.uint8); n, lab, s, _ = cv2.connectedComponentsWithStats((text < 170).astype(np.uint8), connectivity=8)
+    ok = (s[:, 2] < 2.6 * k) & (s[:, 3] < 2.6 * k) & (s[:, 4] > .15 * k * k); ok[0] = False; small[ok[lab]] = 1; out = []
+    for x, y, w, h, _ in _comps(cv2.morphologyEx(small, cv2.MORPH_CLOSE, np.ones((1, int(5 * k)), np.uint8))):
+        if w > 18 * k and h < 4.5 * k and len(_comps(small[y:y + h, x:x + w])) >= max(6, w / k / 6): text[y:y + h, x:x + w][small[y:y + h, x:x + w] > 0] = 255; out.append((x / k, (y + h) / k, w / k))
+    return out
+
+
 def _wide(t):
     """Rough printed width of the text at 1 pt, to find the type size that fills the same line"""
-    return sum(.27 if c == " " else 0 if c in "\u0901\u0902\u0941\u0942\u0943\u0947\u0948" else -.2 if c == "\u094d" else .27 if "\u093e" <= c <= "\u094c" else .62 if "\u0900" <= c <= "\u097f" else .46 if c.islower() else .68 if c.isupper() else .5 if c.isdigit() else .3 for c in t)
+    return sum(.27 if c == " " else .5 if c == "_" else 0 if c in "\u0901\u0902\u0941\u0942\u0943\u0947\u0948" else -.2 if c == "\u094d" else .27 if "\u093e" <= c <= "\u094c" else .62 if "\u0900" <= c <= "\u097f" else .46 if c.islower() else .68 if c.isupper() else .5 if c.isdigit() else .3 for c in t)
 
 
 def _tone(c): return "%02X%02X%02X" % tuple(int(min(255, round(v / 32) * 32)) for v in c)
@@ -239,7 +253,7 @@ def _cells(tabs, text, ws, k):
     sure = lambda v: sum((w[5] + 12 * _known(w[0]) - 15 * bool(re.search("[A-Za-z]", w[0]))) * len(w[0]) for w in v) / max(1, sum(len(w[0]) for w in v))
     roman = lambda t: bool(re.search("[A-Za-z]{2}", t))
     for a, b, c, at in spots:
-        col = [roman(w[0]) for w in ws if c[0] < w[1] + w[3] / 2 < c[2] and re.search(r"[^\W\d_]", w[0])]; english = len(col) > 3 and sum(col) > .6 * len(col)
+        col = [roman(w[0]) for w in ws if c[0] < w[1] + w[3] / 2 < c[2] and any(t.bbox[1] < w[2] < t.bbox[3] and c in t.cells for t in tabs) and re.search(r"[^\W\d_]", w[0])]; english = len(col) > 3 and sum(col) > .6 * len(col)
         old = [w for w in ws if _in(w, c)]
         views = [v for v in [old] + [[] if english and got is both[1] else [(w[0], w[1] - 12 + at[0], w[2] - a / k + at[1], *w[3:6], ("cell", *c, w[6])) for w in got if a / k - 3 < w[2] + w[4] / 2 < b / k + 3 and w[5] > 20] for got in both] if v]
         if not views: continue
@@ -324,6 +338,7 @@ def read(image, k):
             if sum(q[3] for q in good if x / k <= q[1] + q[3] / 2 <= (x + w) / k and y / k <= q[2] + q[4] / 2 <= (y + h) / k) < .45 * w / k:
                 marks.append((x + 4 * k, y + 4 * k, x + w - 4 * k, y + h - 4 * k)); z = text[y:y + h, x:x + w]; z[_grow(tint[y:y + h, x:x + w], 5)] = 255; pen[y:y + h, x:x + w] = tint[y:y + h, x:x + w]
     tint = pen  # the rest of the coloured ink is print
+    leaders = _dots(text, k); ink &= text < 150 if leaders else True
     ws = ocr.words(text, k)
     if not ws: return [], [], 0
     tall = st.median(w[4] for w in ws if len(w[0]) > 1 or len(ws) < 9) if any(len(w[0]) > 1 for w in ws) else 12
@@ -353,6 +368,9 @@ def read(image, k):
     marks = _joined(marks, 6 * k)
     art = sum((m[2] - m[0]) * (m[3] - m[1]) for m in marks) / ink.size
     if art > .35 and len(ws) < 60 and st.mean(w[5] for w in ws) < 88: return [_photo(np.asarray(image.convert("RGB")), (0, 0, ink.shape[1], ink.shape[0]), k)], ws, 99  # words on artwork that cannot be read well: show the page itself
+    for x, y, w in leaders:
+        mate = min((v for v in ws if v[0][0] != "." and v[2] + .5 * v[4] < y < v[2] + 1.25 * v[4]), key=lambda v: max(v[1] - x - w, x - v[1] - v[3]), default=None)
+        top, h, line = (mate[2], mate[4], mate[6]) if mate else (y - tall, tall, ("dots", y)); ws.append(("." * max(5, int(w / 3.2)), x, top, w, h, 99, line))
     # words -> lines, with thickness for bold and drawn lines for underline
     thick = {}
     for w in ws:
@@ -372,9 +390,9 @@ def read(image, k):
             if p in rows and q in rows and p[0] == q[0] and abs(level(rows[p]) - level(rows[q])) < .3 * tall and all(u[1] + u[3] <= v[1] + 2 or v[1] + v[3] <= u[1] + 2 for u in rows[p] for v in rows[q]): rows[q] = rows.pop(p) + rows[q]
     fit = lambda r: max(6, min(40, (r[-1][1] + r[-1][3] - r[0][1]) / max(.5, _wide(" ".join(w[0] for w in r)))))
     long = [fit(r) for r in rows.values() if len(r) > 4]; high = lambda w: w[4] * (1 if re.search("[\u0900-\u097f]", w[0]) else 1.3); usual_high = st.median(high(w) for w in ws)  # figures are shorter than Hindi letters of the same size
-    body = max(6, min(30, round(2 * (st.median(long) if len(long) > 2 else 1.1 * usual_high)) / 2)); segs = []
+    body = max(6, min(30, round(2 * min(1.35 * usual_high, max(.95 * usual_high, st.median(long) if len(long) > 2 else 1.1 * usual_high))) / 2)); segs = []
     flat = [b for b in hs if not any(t.bbox[0] - 3 <= b[0] / k and (b[0] + b[2]) / k <= t.bbox[2] + 3 and t.bbox[1] - 3 <= b[1] / k <= t.bbox[3] + 3 for t in tabs)]
-    lo, hi = min(w[1] for w in ws), max(w[1] + w[3] for w in ws)
+    lo, hi = min(w[1] for w in ws), edge([max(w[1] + w[3] for w in r) for r in rows.values()])
     inn = {}  # one type size per table, so cells look alike
     for (home, _), r in rows.items():
         if home >= 0: inn.setdefault(next(n for n, t in enumerate(tabs) if cells[home] in t.cells), []).extend(high(w) for w in r if len(w[0]) > 1 and re.search(r"\w", w[0]))
@@ -399,7 +417,7 @@ def read(image, k):
         if tb: out.append(tb); free = [s for s in free if all(s is not q for q in inside)]
     H, W = ink.shape; edges = [0] + [v for t in sorted(out, key=lambda t: t.y) for v in (t.y, t.bottom)] + [H / k]
     if free:
-        x0 = min(s.x0 for s in free); x1 = max(s.x1 for s in free)
+        x0 = min(s.x0 for s in free); x1 = edge([s.x1 for s in free])
         for p, q in zip([0] + edges[1:-1:2], edges[1::2]): out += layout.blocks([s for s in free if p <= s.y - s.size * .3 < q], [], (x0, p, x1, q), edges=(x0, x1))
     for p in [b for b in out if isinstance(b, layout.Para)]: p.exact = True; p.pitch = max(p.pitch, 1.2 * p.lines[0].size)
     for t in [b for b in out if isinstance(b, layout.Table)]:
@@ -410,5 +428,5 @@ def read(image, k):
                 room = sum(t.heights[i:i + c[2]]) / sum(len(p.lines) for p in c[0])
                 for p in c[0]: p.exact = True; p.pitch = max(p.lines[0].size, min(p.pitch, room - .5))
     for p in [b for b in out if isinstance(b, layout.Para) and len(b.lines) == 1 and b.align == "left"]: p.right = -max(0, min(30, W / k - hi - 16))  # a short line may run into the margin rather than wrap
-    out.sort(key=lambda b: b.y); _fit(out, H / k, max((s.x1 for s in segs), default=0))
+    out.sort(key=lambda b: b.y); _fit(out, H / k, edge([s.x1 for s in segs]))
     return [p for p in shots[:20] + [_photo(a, m, k, own) for m in marks[:20]] if p] + out, ws, st.mean(w[5] for w in ws)
