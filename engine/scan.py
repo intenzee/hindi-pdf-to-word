@@ -182,6 +182,9 @@ def _tables(hs, vs, shape, k):
             for spot in (st.median(q[0] for q in h), st.median(q[0] + q[2] for q in h)):
                 same = [q for q in h if min(abs(q[0] - spot), abs(q[0] + q[2] - spot)) < 5 * k]
                 if len(same) > .6 * len(h) and all(abs(b[0] - spot) > 9 * k for b in v): v.append((int(spot), int(min(q[1] for q in same)), 3, int(max(q[1] for q in same) - min(q[1] for q in same))))
+            for side, ends in ((1, [q[0] + q[2] for q in h]), (-1, [-q[0] for q in h])):  # three rules that end together beyond the last wall had a wall there too
+                far = max(side * b[0] for b in v) + 15 * k; past = sorted(e for e in ends if e > far); at = past[len(past) // 2] if past else 0; same = [q for q, e in zip(h, ends) if abs(e - at) < 5 * k]
+                if len(same) >= 3 and len(same) >= .7 * len(past): v.append((int(side * at), int(min(q[1] for q in same)), 3, int(max(q[1] for q in same) - min(q[1] for q in same))))
         if len(h) > 1 and len(v) > 2:  # walls that run on past the last rule: the table goes on to the next page
             low, high = max(q[1] for q in h), min(q[1] for q in h); ends = [b[1] + b[3] for b in v if b[1] + b[3] > low + 18 * k]; tops = [b[1] for b in v if b[1] < high - 18 * k]; L, R = min(b[0] for b in v), max(b[0] for b in v)
             if len(ends) > max(1, .6 * len(v)): h.append((L, int(st.median(ends)), R - L, 3))
@@ -273,6 +276,7 @@ def _second(ws, text, k, new=None):
             u, v = hit[0], hit[5]; also = re.sub("[^0-9]", "", u)
             if old and re.fullmatch(r"\W*\w{1,4}\W*", t) and (digits or latin(t)) and re.fullmatch(r"\W*[०-९]{1,4}\W*", u) and v > 40: t, c = u, max(v, 61)  # on such pages the first reader takes १ for 9
             elif re.fullmatch(r"\(?[23]0?[0-9]?[90]0\)?", t) and STATE.match(u): t, c = "उ0प्र0" if "उ" in u else "म0प्र0", 80  # 3090 is how it sees उ0प्र0
+            elif latin(t) and c < 60 and re.fullmatch(r"\W*[उम]0?प्र0?\W*", u): t, c = "उ0प्र0" if "उ" in u else "म0प्र0", 33
             elif digits.strip("0"):
                 if digits == also and (len(digits) > 1 or t == u) and v > 15: c = max(c, 61)
                 elif digits.replace("1", "") != also.replace("1", "") and v > 60: c = min(c, 50)  # the Hindi reader drops the figure 1, so that alone is no difference
@@ -549,6 +553,9 @@ def read(image, k):
     rowed = [b for b in bands if b[2] - b[0] > 60 * k and any(t.bbox[0] * k - 9 <= b[0] and b[2] <= t.bbox[2] * k + 9 and t.bbox[1] * k - 60 < b[1] < t.bbox[3] * k for t in tabs)]
     for x0, y0, x1, y1, _ in rowed: hs += [(x0, y0, x1 - x0, 1), (x0, y1 - 1, x1 - x0, 1)]  # a coloured row has edges too
     if rowed: tabs = _tables(hs, vs, ink.shape, k)
+    for t in list(tabs):  # white letters on a black banner are artwork, not a table
+        x0, y0, x1, y1 = (int(v * k) for v in t.bbox)
+        if len(t.cells) < 9 and (a[y0:y1, x0:x1].max(2) < 110).mean() > .45: tabs.remove(t); photos.append((x0, y0, x1, y1)); bands = [b for b in bands if not (x0 - 9 < (b[0] + b[2]) / 2 < x1 + 9 and y0 - 9 < (b[1] + b[3]) / 2 < y1 + 9)]
     drawn = np.zeros(ink.shape, bool)
     intable = lambda b: any(t.bbox[0] * k < (b[0] + b[2]) / 2 < t.bbox[2] * k and t.bbox[1] * k < (b[1] + b[3]) / 2 < t.bbox[3] * k for t in tabs)
     photos += [b[:4] for b in bands if not intable(b) and (b[2] - b[0]) * (b[3] - b[1]) < .5 * ink.size]; bands = [b for b in bands if intable(b)]
