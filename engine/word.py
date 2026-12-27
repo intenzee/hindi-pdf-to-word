@@ -99,7 +99,7 @@ def _tab(box, b, width):
             if bs and b.heights:
                 y0 = b.y + sum(b.heights[:i]); h = sum(b.heights[i:i + rs]); mid = (bs[0].y - 8 + (bs[-1].y + bs[-1].pitch * (len(bs[-1].lines) - 1) if isinstance(bs[-1], Para) else bs[-1].bottom)) / 2
                 if h > 20 and abs(mid - y0 - h / 2) < h * .12 and bs[0].y - 10 > y0 + 4: c.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-            if bs: _space(bs, bs[0].y - (bs[0].pitch * .8 if isinstance(bs[0], Para) else 0)); _fill(c, bs, sum(W[j:j + cs]), c.paragraphs[0])
+            if bs: _space(bs, b.y if not b.heights and getattr(bs[0], "exact", False) else bs[0].y - (bs[0].pitch * .8 if isinstance(bs[0], Para) else 0)); _fill(c, bs, sum(W[j:j + cs]), c.paragraphs[0])
             else:
                 f = c.paragraphs[0].paragraph_format; f.space_after = Pt(0)
 
