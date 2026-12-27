@@ -137,9 +137,21 @@ def _second(ws, text, k):
     new = ocr.words(m, k, 6, "hin"); out = []; names = {id(w) for r in ask for w in r}
     for w in ws:
         if id(w) in names and odd(w):
-            hit = [n for n in new if abs(n[1] - w[1]) < 3 and abs(n[1] + n[3] - w[1] - w[3]) < 3 and min(n[2] + n[4], w[2] + w[4]) - max(n[2], w[2]) > .5 * w[4]]
-            if hit and re.search("[\u0900-\u097f]", hit[0][0]) and not re.search(r"[0-9]", hit[0][0]) and hit[0][5] > max(60, w[5] - (25 if latin(w[0]) else 0)): w = (hit[0][0], *w[1:5], hit[0][5], w[6])
+            hit = [n for n in new if abs(n[1] - w[1]) < 3 and -3 < n[1] + n[3] - w[1] - w[3] < 9 and min(n[2] + n[4], w[2] + w[4]) - max(n[2], w[2]) > .5 * w[4]]
+            if hit and re.search("[\u0900-\u097f]", hit[0][0]) and not re.search(r"[1-9]|(?<![\u0900-\u097f])0", hit[0][0]) and hit[0][5] > max(60, w[5] - (25 if latin(w[0]) else 0)): w = (hit[0][0], *w[1:5], hit[0][5], w[6])
         out.append(w)
+    return out
+
+
+def _tidy(ws):
+    """Full stops and list marks as a typist would write them"""
+    out = []
+    for w in ws:
+        t = w[0]; before = out[-1] if out and out[-1][6] == w[6] else None; hindi = before and re.search("[\u0900-\u097f][0)\"']*$", before[0])
+        if t in ("|", "।", "I", "l") and (t != "I" and t != "l" or hindi and w[5] < 80):
+            if hindi: out[-1] = (before[0] + "।", before[1], before[2], w[1] + w[3] - before[1], *before[4:])
+            continue
+        t = re.sub(r"(?<=[\u0900-\u0965])[|]+$", "।", t); t = re.sub(r"^(\(?\d{1,2})[-—–]+[.,]*$", r"\1-", t); out.append((t, *w[1:]))
     return out
 
 
@@ -181,7 +193,12 @@ def read(image, k):
         more = _sane(ocr.words(np.where(_grow(left, 3), text, 255).astype(np.uint8), k, 11), tall, 60); ws += [(*w[:6], ("more", *w[6])) for w in more]; _strike(left, more, k)
     for x, y, w, h, _ in _comps(_grow(left, 7 * k)):  # what nobody could read: photos, emblems, black signatures
         if min(w, h) > 20 * k and left[y:y + h, x:x + w].sum() > 20 * k * k: marks.append((x + 3 * k, y + 3 * k, x + w - 3 * k, y + h - 3 * k))
-    own = _grow(left | tint, 4)
+    art = [m for m in marks if min(m[2] - m[0], m[3] - m[1]) > 24 * k]; inside = lambda w, m: m[0] < (w[1] + w[3] / 2) * k < m[2] and m[1] < (w[2] + w[4] / 2) * k < m[3]
+    for m in art:  # letters found inside an emblem or a signature belong to the picture
+        got = [w for w in ws if inside(w, m)]; box = slice(max(0, int(m[1])), int(m[3])), slice(max(0, int(m[0])), int(m[2]))
+        if got and sum(len(w[0]) for w in got) < 12 and max(w[5] * (len(w[0]) > 3) for w in got) < 85: ws = [w for w in ws if w not in got]; left[box] |= ink[box]
+    own = _grow(left | tint, 4); ws = _tidy(ws)
+    if not ws: return [], [], 0
     # words -> lines, with thickness for bold and drawn lines for underline
     thick = {}
     for w in ws:
@@ -190,6 +207,10 @@ def read(image, k):
     cells = [c for t in tabs for c in t.cells]
     for w in ws:  # a line of words is cut at the walls of table cells
         x, y = w[1] + w[3] / 2, w[2] + w[4] / 2; home = next((i for i, c in enumerate(cells) if c[0] <= x <= c[2] and c[1] <= y <= c[3]), -1); rows.setdefault((home, w[6]), []).append(w)
+    level = lambda r: st.median(w[2] + w[4] / 2 for w in r); names = sorted(rows, key=lambda n: level(rows[n]))
+    for n, q in enumerate(names):  # pieces of one printed line that were read apart
+        for p in names[max(0, n - 6):n]:
+            if p in rows and q in rows and p[0] == q[0] and abs(level(rows[p]) - level(rows[q])) < .3 * tall and all(u[1] + u[3] <= v[1] + 2 or v[1] + v[3] <= u[1] + 2 for u in rows[p] for v in rows[q]): rows[q] = rows.pop(p) + rows[q]
     fit = lambda r: max(6, min(40, (r[-1][1] + r[-1][3] - r[0][1]) / max(.5, _wide(" ".join(w[0] for w in r)))))
     long = [fit(r) for r in rows.values() if len(r) > 4] or [fit(r) for r in rows.values()]; body = round(st.median(long) * 2) / 2; segs = []
     flat = [b for b in hs if not any(t.bbox[0] - 3 <= b[0] / k and (b[0] + b[2]) / k <= t.bbox[2] + 3 and t.bbox[1] - 3 <= b[1] / k <= t.bbox[3] + 3 for t in tabs)]
@@ -200,7 +221,7 @@ def read(image, k):
         for p, w in zip(r, r[1:]): parts.append([w]) if w[1] - p[1] - p[3] > (4 if full and sum(len(v[0]) for v in parts[-1]) > 5 else 2.2) * size else parts[-1].append(w)
         if home >= 0: size = max(6, min(size, int(2 * (cells[home][2] - cells[home][0] - 8) / max(_wide(" ".join(w[0] for w in q)) for q in parts)) / 2))  # a cell's line must fit the cell
         for q in parts:
-            fat = st.median(thick[id(w)] for w in q) > 1.22 * usual; heavy = [thick[id(w)] > 1.2 * usual and len(w[0]) > 1 for w in q]; spans = []
+            fat = st.median(thick[id(w)] for w in q) > 1.22 * usual; heavy = [thick[id(w)] > 1.25 * max(usual, st.median(thick[id(v)] for v in q) if len(q) < 4 else sorted(thick[id(v)] for v in q)[len(q) // 3]) and len(w[0]) > 1 for w in q]; spans = []
             line = [any(x / k < w[1] + w[3] / 2 < (x + l) / k and -2 < yy / k - y < .5 * size for x, yy, l, _ in flat) for w in q]; allund = sum(line) >= .5 * len(q)
             for n, w in enumerate(q):
                 bold = fat or heavy[n] and (n and heavy[n - 1] or n + 1 < len(q) and heavy[n + 1])  # one thick word alone is noise
@@ -218,6 +239,8 @@ def read(image, k):
         for p, q in zip(edges[::2], edges[1::2]): out += layout.blocks([s for s in free if p <= s.y - s.size * .3 < q], [], (x0, p, x1, q), edges=(x0, x1))
     for p in [b for b in out if isinstance(b, layout.Para)]: p.exact = True; p.pitch = max(p.pitch, 1.2 * p.lines[0].size)
     for t in [b for b in out if isinstance(b, layout.Table)]:
+        fit = (H / k - 40 - max(14, t.y)) / (t.bottom - t.y)
+        if fit < 1: t.heights = [v * fit for v in t.heights]  # a frame as tall as the paper must leave room for margins
         for i, row in enumerate(t.rows):
             for c in [c for c in row if c and c[0]]:  # text must not make its row taller than it was
                 room = sum(t.heights[i:i + c[2]]) / sum(len(p.lines) for p in c[0])
