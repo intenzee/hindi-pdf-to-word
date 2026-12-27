@@ -90,3 +90,55 @@ def test_other_old_fonts():
 
 def test_isro_sample_is_now_text():
     r, d = _doc("isro.pdf"); assert not r.read_pages and "अंतरिक्ष" in d.element.xml
+
+
+def _pdf(draw, page="", more=""):
+    """A one-page file drawn with the given PDF commands; F1 Helvetica."""
+    body = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>", f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]{page}/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>{more}>>>>".encode(),
+            b"<</Length %d>>\nstream\n" % len(draw) + draw.encode() + b"\nendstream", b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>"]
+    out, at = b"%PDF-1.4\n", []
+    for i, o in enumerate(body): at.append(len(out)); out += b"%d 0 obj\n" % (i + 1) + o + b"\nendobj\n"
+    x = len(out); return out + b"xref\n0 6\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % a for a in at) + b"trailer<</Size 6/Root 1 0 R>>startxref\n%d\n%%%%EOF" % x
+
+
+def _say(x, y, t, size=11, first=""): return f"BT {first} /F1 {size} Tf {x} {y} Td ({t}) Tj ET\n"
+def _made(draw, **k): return zipfile.ZipFile(io.BytesIO(convert(_pdf(draw, **k)).docx)).read("word/document.xml").decode()
+
+
+def test_shree_dev_letters():  # known answers, read off the printed pages
+    f = lambda t: to_unicode("".join(legacy.SHREE.get(c, c) for c in t))
+    for old, new in (("H$m`©", "कार्य"), ("CÎmrU©", "उत्तीर्ण"), ("{ejmWu", "शिक्षार्थी"), ("AÝVam©ï´>r¶", "अन्तर्राष्ट्रीय"), ("Ñ‹T>Vm", "दृढ़ता"), ("ì`{º$", "व्यक्ति"), ("Zht", "नहीं"), ("{dÚmÏ¶mªMm", "विद्यार्थ्यांचा")): assert f(old) == new, old
+    assert legacy.own_codes("ABCDEF+SHREE-DEV-0702", "H$§") and legacy.own_codes("ABCDEF+SHREE-DEV-0702", "H$§\u2206") is None  # one letter nobody checked: leave the font to the reader
+    assert not legacy._shree("The HR team spent H$ 40 on Q>A and other plain English words " * 5)
+
+
+def test_a_figure_is_never_changed_quietly():
+    from collections import Counter
+    from engine import glyphs
+    s = glyphs._Shapes(); s.home = {"F": "F"}; s.claim = {("F", 1): "3", ("F", 2): "4", ("F", 3): None, ("F", 4): None}
+    s.votes = {("F", 1): Counter({"8": 9}), ("F", 2): Counter({"4": 1}), ("F", 3): Counter({"7": 3}), ("F", 4): Counter({"7": 9})}
+    for n, sure in ((1, False), (2, True), (3, False), (4, True)):
+        t, b = s.says(("F", n)); assert b == sure or t == s.claim["F", n], (n, t, b)
+
+
+def test_print_colours():
+    from engine.layout import _color, _inks
+    from pdfminer.psparser import LIT
+    assert _color((0, 0, 0, 1)) is None and _color((0, 0, 0, 0)) == "FFFFFF" and _color((1, .2, 0, 0)) == "0995DC"
+    assert _inks([LIT("Separation"), LIT("All"), LIT("DeviceGray"), dict(FunctionType=2, C0=[1], C1=[0], N=1)]) == ("tint", ([1], [0]))  # no ink is white, not black
+
+
+def test_right_edge_is_where_the_text_ends():  # a dozen short year headings once made a page 70 points wide
+    draw = "".join(_say(80, 800 - 60 * i, 1960 + i) + _say(80, 780 - 60 * i, "This line tells what happened in that year, at some length and in plain words") for i in range(12)); x = _made(draw)
+    left, right = (int(x.split(f'w:{k}="')[1].split('"')[0]) for k in ("left", "right")); assert left + right < 5500
+
+
+def test_crop_box_spaced_letters_and_blanks():
+    x = _made(_say(100, 700, "NOTICE BOARD", 14, "6 Tc") + _say(100, 650, "Name of the candidate as in the certificate " + "_" * 70, 11, "0 Tc") + _say(20, 30, "beyond"), page="/CropBox[60 60 595 842]")
+    assert "beyond" not in x and "NOTICE BOARD" in x and "<w:spacing w:val=" in x and "certificate " + "_" * 20 in x and "<w:sz " not in x.split("Name of the candidate")[0].split("NOTICE BOARD")[1]
+
+
+def test_a_poem_keeps_its_lines():
+    lines = ["The river ran below the hill and sang", "a song of rain", "that every child who heard it learned at last", "and sang again", "until the river and the song were one long sound", "beside the plain"]
+    from engine import metrics
+    x = _made("".join(_say(297 - 5.5 * metrics.width(t, "Arial", False), 700 - 16 * i, t) for i, t in enumerate(lines))); assert all(f">{t}<" in x for t in lines)
