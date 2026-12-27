@@ -137,3 +137,10 @@ def test_two_readings_are_compared():
     got = [(w[0], w[5]) for w in scan._second(one, page, 2, [w for w in two if w[0]])]
     assert [t for t, _ in got] == ["दिनांक", "सी0", "2015", "495/", "के", "AT", "302", "में", "निम्न"]  # figures are never replaced
     sure = dict(got); assert sure["2015"] == 90 and sure["495/"] >= 60 and sure["AT"] < 35 and sure["302"] < 60
+
+
+def test_old_figures_and_latin_scraps_are_marked():
+    row = lambda y, *v: [(t, 50 + 60 * n, y, 50, 12, c, f"r{y}") for n, (t, c) in enumerate(v)]; page = np.full((900, 1400), 255, np.uint8)
+    ws = row(100, ("(9)", 95), ("नियम", 95), ("२५", 95)) + row(130, ("(२)", 95), ("के", 95), ("१०", 95)) + row(160, ("Bel", 80), ("Tad", 70), ("अधीन", 95), ("भूमि", 95), ("का", 95)) + row(190, *[("मूल्य", 95)] * 8) + row(220, *[("दर", 95)] * 8)
+    got = scan._second(ws, page, 2, [w for w in ws if w[0] not in ("(9)", "Bel", "Tad")]); sure = {w[0]: w[5] for w in got}
+    assert sure["(9)"] < 60 and sure["Bel"] < 35 and sure["Tad"] < 35 and sure["(२)"] > 60  # 9 for १ is the classic slip

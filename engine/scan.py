@@ -278,9 +278,11 @@ def _second(ws, text, k, new=None):
                 elif digits.replace("1", "") != also.replace("1", "") and v > 60: c = min(c, 50)  # the Hindi reader drops the figure 1, so that alone is no difference
             elif t == u: c = max(c, 61) if v > 25 else c
             elif not web(t) and not re.search("[A-Za-z]{9}", t) and not (re.fullmatch(r"\W*[A-Z]{3,}\W*", t) and c > 80 and w[6] not in stray) and deva(u) and not also.strip("0") and not re.search(r"(?<![\u0900-\u097f])0|[A-Za-z]", u) and len(re.findall("[\u0900-\u0963]", u)) > .4 * len(u):
-                gain = score(u, v) - score(t, c)
+                gain = score(u, v) - score(t, c); clash = latin(t) and v > 60 and len(u) > 2
                 if gain > 4 and v > 40: t, c = u, v if _known(u) or v > 80 else min(v, 33)
-                elif abs(gain) < 25 and re.sub(r"\W", "", t) != re.sub(r"\W", "", u) and not (_known(t) and not _known(u)): c = min(c, 33)
+                elif abs(gain) < 25 and re.sub(r"\W", "", t) != re.sub(r"\W", "", u) and not (_known(t) and not _known(u)) or clash: c = min(c, 33)
+            elif latin(t) and not web(t) and _known(u) and v > 60: c = min(c, 33)  # capitals, but the Hindi reader sees a real word
+        if old and digits and len(digits) < 4 and re.search("[0-9]", t): c = min(c, 45)  # a 9 on a page that counts १२३ is most likely a १
         if c < 55 and len(t) > 9 and n_eng < 3 and w[6] in hindi and not digits:  # web and mail addresses come out right only in English
             n_eng += 1; q = text[max(0, int((w[2] - 2) * k)):int((w[2] + w[4] + 2) * k), max(0, int((w[1] - 3) * k)):int((w[1] + w[3] + 3) * k)]; r = ocr.words(cv2.copyMakeBorder(q, 30, 30, 30, 30, cv2.BORDER_CONSTANT, value=255), k, 7, "eng"); x = "".join(p[0] for p in r)
             if web(x): t, c = x, max(56, st.mean(p[5] for p in r))
@@ -292,7 +294,7 @@ def _second(ws, text, k, new=None):
         t = w[0]; b = re.sub(r"[^\u0900-\u0963]", "", t); kin = seen.get(flat(b), {}) if len(b) > 4 and not digits_in(t) else {}; best = max(kin, key=kin.get, default=b)
         if best != b and b in t and kin[best] >= 2 and kin.get(b, 9) == 1 and not _known(b): t = t.replace(b, best)
         c = w[5]; beside = [q for q in out[max(0, n - 1):n] + out[n + 1:n + 2] if q[6] == w[6]]
-        if w[6] in hindi and latin(t) and not web(t) and not any(latin(q[0]) for q in beside) and (c < 88 or w[6] in stray or len(re.findall("[A-Za-z]", t)) < 3): c = min(c, 33)  # a lone Latin scrap in a Hindi line
+        if w[6] in hindi and latin(t) and not web(t) and (page and c < 88 or not any(latin(q[0]) for q in beside)) and (c < 88 or w[6] in stray or len(re.findall("[A-Za-z]", t)) < 3): c = min(c, 33)  # a lone Latin scrap in a Hindi line
         if re.search(r"[0-9][\u0904-\u0939][-/.]", t): c = min(c, 45)  # a letter stuck to a figure
         out[n] = (t, *w[1:5], c, w[6])
     return out
@@ -582,7 +584,7 @@ def read(image, k):
     _strike(left, ws, k); lost = sum(n for *_, n in _comps(left) if n > 1.5 * k * k)
     if lost > (.04 if hin else .12) * ink.sum():  # the first look skipped some print: read just what is left
         more = _sane(ocr.words(np.where(_grow(left, 3), text, 255).astype(np.uint8), k, 11), tall, 60)
-        if sum(bool(re.search("[\u0904-\u0939]", w[0])) for w in ws) > .8 * len(ws): more = [w for w in more if not re.fullmatch(r"\W*[A-Za-z]{1,2}\W*", w[0])]  # a scrap, or a list number like २
+        if sum(bool(re.search("[\u0904-\u0939]", w[0])) for w in ws) > .8 * len(ws): more = [(*w[:5], min(w[5], 33), w[6]) if re.search("[A-Za-z]{2}", w[0]) and w[5] < 95 else w for w in more if not re.fullmatch(r"\W*[A-Za-z]{1,2}\W*", w[0])]  # a scrap, or a list number like २
         ws += [(*w[:6], ("more", *w[6])) for w in more]; _strike(left, more, k)
     def touched(w): box = slice(max(0, int(w[2] * k)), int((w[2] + w[4]) * k)), slice(max(0, int((w[1] - 8) * k)), int((w[1] + w[3] + 8) * k)); return pen[box].sum() > .1 * max(1, ink[box].sum())
     if pen.any(): ws = [(*w[:5], min(w[5], 45), w[6]) if re.search(r"\d", w[0]) and touched(w) else w for w in ws]  # a pen stroke over or beside a figure may have taken part of it
@@ -623,6 +625,8 @@ def read(image, k):
     for x, y, w in leaders:
         mate = min((v for v in ws if v[0][0] != "." and v[2] + .5 * v[4] < y < v[2] + 1.25 * v[4]), key=lambda v: max(v[1] - x - w, x - v[1] - v[3]), default=None)
         top, h, line = (mate[2], mate[4], mate[6]) if mate else (y - tall, tall, ("dots", y)); ws.append(("." * max(5, int(w / 3.2)), x, top, w, h, 99, line))
+    many = sum(bool(re.search("[\u0904-\u0939]", w[0])) for w in ws) > 8 * sum(bool(re.search("[A-Za-z]", w[0])) for w in ws)  # a Hindi page: weakly read Latin is most likely misread Hindi
+    ws = [(*w[:5], min(w[5], 33), w[6]) if re.search("[A-Za-z]", w[0]) and w[5] < (75 if many else 50) and not re.search(r"http|www|@", w[0]) else w for w in ws]
     # words -> lines, with thickness for bold and drawn lines for underline
     thick = {}; noise = 0
     for w in ws:
