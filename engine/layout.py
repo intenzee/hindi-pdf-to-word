@@ -645,6 +645,11 @@ def _paras(lines, left, right, ctx, depth=0):
     out = []; gaps = [b.y - a.y for a, b in zip(lines, lines[1:]) if 0 < b.y - a.y < 3 * a.size]; usual = st.median_low(gaps) if gaps else 0
     cur = []; width = right - left; mid = (left + right) / 2
     centred = lambda l: len(l.segs) == 1 and abs((l.x0 + l.x1) / 2 - mid) < max(2.5, .012 * width) and l.x0 - left > max(l.size * 1.2, 6)
+    verse, run = set(), []  # four or more lines centred over each other, all starting elsewhere: a poem or a title page, every line stands for itself
+    for l in [*lines, None]:
+        if l and run and abs((l.x0 + l.x1 - run[-1].x0 - run[-1].x1) / 2) < max(2, .3 * l.size) and len(l.segs) == 1 and not depth: run.append(l); continue
+        if len(run) > 3 and sum(abs(a.x0 - b.x0) > 3 for a, b in zip(run, run[1:])) > .6 * (len(run) - 1): verse |= set(map(id, run))
+        run = [l]
     def flush():
         if cur: out.append(_shape(list(cur), left, right, usual, ctx, depth)); cur.clear()
     for l in lines:
@@ -661,7 +666,7 @@ def _paras(lines, left, right, ctx, depth=0):
             figures = depth and not re.search(r"[^\W\d_]", p.text + l.text)  # numbers under each other in a cell are not one sentence
             code = figures or p.text.endswith("___") or p.segs[0].spans[0].font == "Courier New" and not depth and p.x1 < right - 40
             restyled = _all_bold(p) != _all_bold(l) and not l.segs[0].spans[0].bold == p.segs[-1].spans[-1].bold and p.x1 < right - l.size
-            both = centred(p) and centred(l) and (p.x1 - p.x0 < .9 * width or l.x1 - l.x0 > p.x1 - p.x0 + 4)
+            both = id(p) in verse and id(l) in verse or centred(p) and centred(l) and (p.x1 - p.x0 < .9 * width or l.x1 - l.x0 > p.x1 - p.x0 + 4)
             if not (full and long and single and same and near and not code and not both and not restyled and (abs(_main_size(l) - size) < max(1.1, .12 * size) or _sizes(l) & _sizes(p)) and not _MARK.match(l.text)): flush()
         cur.append(l)
     flush()

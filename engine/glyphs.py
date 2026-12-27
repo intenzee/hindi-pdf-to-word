@@ -17,6 +17,7 @@ _HINDI = re.compile("[\u0900-\u097f]")
 _BLANK = " \t\n\r\xa0\xad\u200b\u200c\u200d"
 DEBUG = 0
 _DEVA = dict(zip("0123456789", "०१२३४५६७८९"))
+_MIXED = re.compile("[\u0900-\u0963][A-Za-z]|[A-Za-z][\u0900-\u0963]")  # half Hindi, half English: the reader slipped
 _ODD = re.compile(f"^\u094d{_C}.|{I}.|[\u0915-\u0939\u093e-\u094c\u0900-\u0903]{_C}")  # no one shape holds the end of a letter and the start of the next
 _OLD_NAME = re.compile(r"(?<=[a-z])[-_ ]?\d+[a-z]*$|(?<=-dev)-\d+$|(?<=dev7)-.*$|(normal|light|medium|narrow)+$", re.I)
 _LEADER = set("._…-")
@@ -169,10 +170,10 @@ class _Shapes:
         """-> (its letters, are we sure)"""
         v = s.votes.get(g); c = s.claim.get(g)
         kin = s.kin.get((s.home[g[0]], g[1])); plain = c is not None and not (kin and _HINDI.search(kin.replace(I, "ि"))) and g not in s.flat and not _HINDI.search(c.replace(I, "ि"))
+        if c and re.search("[ळऱ।॥]", c): return c, True  # letters and stops the picture reader does not know, or takes for a stroke
         if not v: return (kin, True) if kin else (c or "", plain)
         t = max({*v, c} - {None}, key=lambda t: (v[t] + .8 * s.prior(g, t)) * s.prior(g, t) ** .1 * (1 if t else .5)); n, all_ = v[t], sum(v.values())
         if t == ":" and c != ":": t = "ः"
-        if c and re.search("[ळऱ]", c): return c, True  # Marathi letters the picture reader does not know
         if c in _DEVA and (v[c] or v[_DEVA[c]] or n > 1 and not _HINDI.search(t.replace(I, "ि"))): return _DEVA[c] if g[0] in s.deva else c, True
         if plain and not (_HINDI.search(t.replace(I, "ि")) and (n >= 5 and n / all_ > .8 or not v[c])): return c, True  # English letters, figures and dots are nearly always told truly
         return t, n / all_ >= .7 and (n >= 2 or t in (c, kin)) or t == c and all_ < 2
@@ -220,7 +221,7 @@ def mend(pages, read, look=None, old=()):
                 if c["x1"] - c["x0"] < .05 * c["size"]: s.flat.add(_key(c))
         for i, r in match[p].items():
             t = _clean(r["text"])
-            if len(runs[p][i]) < 30 and len(t) <= 5 * len(runs[p][i]) and not r.get("_unsure"): pairs[tuple(map(_key, runs[p][i])), t] += 1
+            if len(runs[p][i]) < 30 and len(t) <= 5 * len(runs[p][i]) and not r.get("_unsure") and not _MIXED.search(t): pairs[tuple(map(_key, runs[p][i])), t] += 1
     s.home = _homes(s.claim)
     for f in s.home:
         if f in old: s.home[f] = _OLD_NAME.sub("", _family(f))
@@ -234,16 +235,20 @@ def mend(pages, read, look=None, old=()):
         if n >= .5 * seen[k]: s.claim[k] = None
     if sum(pairs.values()) < 25: return []
     s.learn(dict(pairs.most_common(4000))); done = []
+    hindi = lambda gs: any(b and _HINDI.search(t) for t, b in map(s.says, gs))
+    slips = [k for k in pairs if re.search("[A-Za-z]", k[1]) and hindi(k[0])]  # a Hindi word taken for an English one
+    for k in slips: del pairs[k]
+    if slips: s.learn(dict(pairs.most_common(4000)))
     if look and (rare := _rare(s, runs, match)):
         for (p, i), t in zip(rare, look([(p, (min(c["x0"] for c in w), w[0]["_y"] - w[0]["size"], max(c["x1"] for c in w), w[0]["_y"] + .42 * w[0]["size"])) for p, i in rare for w in [runs[p][i]]])):
             if DEBUG: print("".join(c.get("_was", c["text"]) for c in runs[p][i]), "->", t)
-            if (t := _clean(t)) and (_HINDI.search(t) or not any(_HINDI.search(c["text"]) for c in runs[p][i])): pairs[tuple(map(_key, runs[p][i])), t] += 1; match[p][i] = {"text": t}
+            if (t := _clean(t)) and not _MIXED.search(t) and (_HINDI.search(t) or not any(_HINDI.search(c["text"]) for c in runs[p][i])): pairs[tuple(map(_key, runs[p][i])), t] += 1; match[p][i] = {"text": t}
         s.learn(dict(pairs.most_common(4000)))
     for p, page in pages.items():
         new, same, tried, sure = {}, 0, 0, 0
         for i, w in enumerate(runs[p]):
             says = [s.says(_key(c)) for c in w]; r = match[p].get(i); ok = all(b for _, b in says); sure += ok
-            if r and not ok:  # shapes we do not know well take their letters from this very word
+            if r and not ok and not (re.search("[A-Za-z]", r["text"]) and any(b and _HINDI.search(t) for t, b in says)):  # shapes we do not know well take their letters from this very word
                 fit = max((f for t in _spelled(_clean(r["text"]), s.old) if (f := s.fit([_key(c) for c in w], t))), default=None)
                 if fit: says = [a if a[1] else (b, True) for a, b in zip(says, fit[1])]
             t, ix = settle("".join(a for a, _ in says), [n for n, (a, _) in enumerate(says) for _ in a]); doubt = not all(b for _, b in says) or not ok and r.get("_unsure", False)
