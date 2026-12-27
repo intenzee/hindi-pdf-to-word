@@ -203,6 +203,7 @@ def _cells(tabs, text, ws, k):
         if not views: continue
         best = max(views, key=sure); nums = [digits(v) for v in views]
         if nums.count(digits(best)) < 2 and max(nums, key=nums.count) and nums.count(max(nums, key=nums.count)) > 1: best = max((v for v in views if digits(v) == max(nums, key=nums.count)), key=sure)  # two readings outvote one on a number
+        if nums.count(digits(best)) < 2 and len(digits(best)) < max(map(len, nums)): best = max((v for v in views if len(digits(v)) == max(map(len, nums))), key=sure)  # never lose a figure
         if nums.count(digits(best)) < 2 and digits(best) and len(views) > 1: best = [(*w[:5], min(w[5], 30), w[6]) if re.search(r"\d", w[0]) else w for w in best]  # readers disagree: show it as doubtful
         ws = [w for w in ws if not _in(w, c)] + best
     return ws
@@ -222,6 +223,27 @@ def _joined(boxes, gap):
 
 def _strike(left, ws, k):
     for w in ws: left[max(0, int((w[2] - 3) * k)):int((w[2] + w[4] + 3) * k), max(0, int((w[1] - 3) * k)):int((w[1] + w[3] + 3) * k)] = False
+
+
+def _fit(bs, H, right):
+    """Leave room for lines that wrap in Word, by drawing in the blank gaps, so one page stays one page"""
+    if not bs: return
+    ends = lambda b: b.y + b.pitch * (len(b.lines) - 1) + b.pitch * .2 if isinstance(b, layout.Para) else b.bottom
+    starts = lambda b: b.y - b.pitch * .8 if isinstance(b, layout.Para) else b.y
+    spare = 16
+    for b in bs:
+        if isinstance(b, layout.Para): spare += b.pitch * max(0, np.ceil(1.06 * sum(_wide(l.text) * l.size for l in b.lines) / max(60, right - b.lines[-1].x0)) - len(b.lines))
+        else: spare += .04 * (b.bottom - b.y)
+    need = max(map(ends, bs)) + spare - (H - 24); gaps = [max(0, starts(b) - ends(a) - 2) for a, b in zip(bs, bs[1:])]; cut = min(.75, need / sum(gaps)) if need > 0 and sum(gaps) else 0; up = 0
+    tight = min(1, max(.88, 1 - (need - cut * sum(gaps)) / H)) if need > 0 else 1; top = bs[0].y
+    for b, g in zip(bs, [0] + gaps):
+        up += cut * g; b.y -= up
+        if not isinstance(b, layout.Para): b.bottom -= up
+    if tight < .995:
+        for b in bs:
+            b.y = top + (b.y - top) * tight
+            if isinstance(b, layout.Para): b.pitch = max(1.1 * b.lines[0].size, b.pitch * tight)
+            else: b.bottom = top + (b.bottom - top) * tight; b.heights = [v * tight for v in b.heights]
 
 
 def read(image, k):
@@ -326,11 +348,5 @@ def read(image, k):
             for c in [c for c in row if c and c[0]]:  # text must not make its row taller than it was
                 room = sum(t.heights[i:i + c[2]]) / sum(len(p.lines) for p in c[0])
                 for p in c[0]: p.exact = True; p.pitch = max(1.04 * p.lines[0].size, min(p.pitch, room))
-    out.sort(key=lambda b: b.y); low = max((b.y + b.pitch * (len(b.lines) - 1) if isinstance(b, layout.Para) else b.bottom for b in out), default=0); top = out[0].y if out else 0
-    if low > H / k - 60:  # a full page: draw everything up a little, so a line that wraps does not start a new page
-        f = (H / k - 60 - top) / max(1, low - top); f = max(.9, f)
-        for b in out:
-            b.y = top + (b.y - top) * f
-            if isinstance(b, layout.Para): b.pitch = max(1.12 * b.lines[0].size, b.pitch * f)
-            else: b.bottom = top + (b.bottom - top) * f; b.heights = [v * f for v in b.heights]
+    out.sort(key=lambda b: b.y); _fit(out, H / k, max((s.x1 for s in segs), default=0))
     return shots[:20] + [_photo(a, m, k, own) for m in marks[:20]] + out, ws, st.mean(w[5] for w in ws)
