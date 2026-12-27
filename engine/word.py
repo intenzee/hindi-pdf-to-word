@@ -58,7 +58,7 @@ def _space(bs, top):
     y = top
     for b in bs:
         if isinstance(b, Para):
-            b.before = min(140, b.y - b.pitch * .8 - y); y = b.y + b.pitch * (len(b.lines) - 1) + b.pitch * .2
+            b.before = min(500 if b.exact else 140, b.y - b.pitch * .8 - y); y = b.y + b.pitch * (len(b.lines) - 1) + b.pitch * .2
         else: b.before = min(140, b.y - y); y = b.bottom
     return bs
 

@@ -183,7 +183,8 @@ def _sane(ws, tall, sure=25):
     rows = {}
     for w in ws: rows.setdefault(w[6], []).append(w)
     solid = {n for n, r in rows.items() if any(w[5] > 70 and (len(w[0]) > 2 or w[0].isdigit()) for w in r) or st.mean(w[5] for w in r) > 60}
-    return [w for w in ws if w[6] in solid and (w[5] >= sure or sure < 60 and len(w[0]) > 3 and re.search(r"\w{2}", w[0])) and not (w[4] > 1.9 * tall and w[5] < 75) and (re.search(r"\w|[\u0900-\u097f]", w[0]) or w[5] >= 60)]
+    serial = lambda w: re.fullmatch(r"\(?\d{1,3}[.)]*", w[0]) and w[5] >= 25 and w[4] < 1.5 * tall  # a list number often stands alone
+    return [w for w in ws if serial(w) or w[6] in solid and (w[5] >= sure or sure < 60 and len(w[0]) > 3 and re.search(r"\w{2}", w[0])) and not (w[4] > 1.9 * tall and w[5] < 75) and (re.search(r"\w|[\u0900-\u097f]", w[0]) or w[5] >= 60)]
 
 
 def _second(ws, text, k):
@@ -194,7 +195,7 @@ def _second(ws, text, k):
     score = lambda t, sure: sure + 25 * _known(t) - 25 * latin(t)
     rows = {}
     for w in ws: rows.setdefault(w[6], []).append(w)
-    hindi = lambda r: sum(bool(re.search("[\u0900-\u097f]", w[0])) for w in r) > .5 * len(r) and len(r) > 1; ask = [r for r in rows.values() if hindi(r) and any(map(odd, r))]
+    hindi = lambda r: sum(bool(re.search("[\u0900-\u097f]", w[0])) for w in r) > .5 * len(r) and len(r) > 1; ask = [r for r in rows.values() if hindi(r) and any(odd(w) or re.fullmatch(r"\(?[23]0?[0-9]?[90]0\)?", w[0]) for w in r)]
     if not ask: return ws
     m = np.full(text.shape, 255, np.uint8)
     for r in ask: b = slice(max(0, int((min(w[2] for w in r) - 2) * k)), int((max(w[2] + w[4] for w in r) + 2) * k)), slice(max(0, int((min(w[1] for w in r) - 3) * k)), int((max(w[1] + w[3] for w in r) + 3) * k)); m[b] = text[b]
@@ -203,6 +204,9 @@ def _second(ws, text, k):
         if id(w) in names and odd(w):
             hit = [n for n in new if abs(n[1] - w[1]) < 3 and -3 < n[1] + n[3] - w[1] - w[3] < 9 and min(n[2] + n[4], w[2] + w[4]) - max(n[2], w[2]) > .5 * w[4]]
             if hit and re.search("[\u0900-\u097f]", hit[0][0]) and not re.search(r"[1-9]|(?<![\u0900-\u097f])0", hit[0][0]) and hit[0][5] > 40 and len(re.findall("[\u0900-\u0963]", hit[0][0])) > .5 * len(hit[0][0]) and score(hit[0][0], hit[0][5]) > score(w[0], w[5]) + 4: w = (hit[0][0], *w[1:5], hit[0][5], w[6])
+        if id(w) in names and re.fullmatch(r"\(?[23]0?[0-9]?[90]0\)?", w[0]):  # 3090 is how the reader sees उ0प्र0
+            hit = [n for n in new if abs(n[1] - w[1]) < 4 and STATE.match(n[0])]
+            if hit: w = ("उ0प्र0" if "उ" in hit[0][0] else "म0प्र0", *w[1:5], 80, w[6])
         if w[5] < 55 and len(w[0]) > 9 and n_eng < 3:  # web and mail addresses come out right only in English
             n_eng += 1; q = text[max(0, int((w[2] - 2) * k)):int((w[2] + w[4] + 2) * k), max(0, int((w[1] - 3) * k)):int((w[1] + w[3] + 3) * k)]; v = ocr.words(cv2.copyMakeBorder(q, 30, 30, 30, 30, cv2.BORDER_CONSTANT, value=255), k, 7, "eng"); t = "".join(u[0] for u in v)
             if re.search(r"http|www|@|\.(in|com|org)", t): w = (t, *w[1:5], max(56, st.mean(u[5] for u in v)), w[6])
@@ -223,6 +227,17 @@ def _rupee(ws, ink, k):
     return out
 
 
+STATE = re.compile(r"^\W*[उम]0?\s?प्र[0०]?")
+
+
+def _serials(segs):
+    """A list number that breaks a run (10, 14, 12) is a misreading: its neighbours say what it was"""
+    first = [(s, m) for s in segs if (m := re.match(r"^(\(?)(\d{1,3})([.,)])(?!\d)", s.spans[0].text))]
+    for (_, a), (s, b), (_, c) in zip(first, first[1:], first[2:]):
+        n = int(a[2]) + 1
+        if int(c[2]) == n + 1 and int(b[2]) != n and a[1] == b[1] == c[1]: s.spans[0].text = f"{b[1]}{n}{b[3]}" + s.spans[0].text[b.end():]
+
+
 def _tidy(ws):
     """Full stops and list marks as a typist would write them"""
     out = []
@@ -231,7 +246,7 @@ def _tidy(ws):
         if t in ("|", "।", "I", "l") and (t != "I" and t != "l" or hindi and w[5] < 80):
             if hindi and not before[0].endswith("।"): out[-1] = (before[0] + "।", before[1], before[2], w[1] + w[3] - before[1], *before[4:])
             continue
-        t = re.sub(r"(?<=[\u0900-\u0965])[|]+$", "।", t).replace(",/", "/").replace("//", "/" if not "http" in t else "//").replace("।।", "।"); t = re.sub(r"(?<=[\u0900-\u097f])\.{3}$", "", t); t = re.sub(r"^(\(?\d{1,2})[-—–]+[.,]*$", r"\1-", t); out.append((t, *w[1:]))
+        t = re.sub(r"(?<=[\u0900-\u0965])[|]+$", "।", t).replace(",/", "/").replace("//", "/" if not "http" in t else "//").replace("।।", "।"); t = re.sub(r"(?<=[\u0900-\u097f)])\.{3}$|^\.{3}$", "", t); t = re.sub(r"^(\(?\d{1,2})[-—–]+[.,]*$", r"\1-", t); out += [(t, *w[1:])] if t else []
     return out
 
 
@@ -354,6 +369,13 @@ def read(image, k):
         got = [w for w in ws if inside(w, m)]; box = slice(max(0, int(m[1])), int(m[3])), slice(max(0, int(m[0])), int(m[2]))
         if got and sum(len(w[0]) for w in got) < 12 and max(w[5] * (len(w[0]) > 3) for w in got) < 85: ws = [w for w in ws if w not in got]; left[box] |= ink[box]
     if tabs: ws = _cells(tabs, text, ws, k); _strike(left, ws, k)
+    starts = {}; tries = 0
+    for w in ws: starts[w[6]] = min(starts.get(w[6], w), w, key=lambda v: v[1])
+    for x, y, w, h, n in _comps(_grow(left, 4 * k)):  # a list number standing alone is easily overlooked
+        x, y, w, h = x / k + 2, y / k + 2, w / k - 4, h / k - 4; mate = next((v for v in starts.values() if 2 < v[1] - x - w < 45 and v[2] - 3 < y + h / 2 < v[2] + v[4] + 3), None)
+        if tries < 12 and mate and .4 * tall < h < 1.5 * tall and w < 3 * tall and n > 2 * k * k:
+            tries += 1; z = text[max(0, int((y - 2) * k)):int((y + h + 2) * k), max(0, int((x - 2) * k)):int((x + w + 2) * k)]; v = ocr.words(cv2.copyMakeBorder(z, 40, 40, 40, 40, cv2.BORDER_CONSTANT, value=255), k, 7, "eng"); t = "".join(u[0] for u in v)
+            if re.fullmatch(r"\(?(\d{1,3}|[a-z]|[ivx]{1,4})[.)]{1,2}", t) and v[0][5] > 30: ws.append((t, x, mate[2], w, mate[4], v[0][5], mate[6])); _strike(left, ws[-1:], k)
     for x, y, w, h, n in _comps(left):  # round dots before a line are list marks
         if 1.8 * k < w < 7 * k and .7 < w / h < 1.4 and n > .6 * w * h:
             mate = min((v for v in ws if 3 < v[1] - (x + w) / k < 32 and v[2] < (y + h / 2) / k < v[2] + v[4]), key=lambda v: v[1], default=None)
@@ -366,8 +388,8 @@ def read(image, k):
     own &= ~drawn; own |= _grow(tint, 3) & ~drawn; ws = _tidy(_rupee(ws, ink, k))
     if not ws: return [], [], 0
     marks = _joined(marks, 6 * k)
-    art = sum((m[2] - m[0]) * (m[3] - m[1]) for m in marks) / ink.size
-    if art > .35 and len(ws) < 60 and st.mean(w[5] for w in ws) < 88: return [_photo(np.asarray(image.convert("RGB")), (0, 0, ink.shape[1], ink.shape[0]), k)], ws, 99  # words on artwork that cannot be read well: show the page itself
+    art = sum((m[2] - m[0]) * (m[3] - m[1]) for m in marks + photos) / ink.size
+    if art > .35 and (len(ws) < 40 or len(ws) < 60 and st.mean(w[5] for w in ws) < 88): return [_photo(np.asarray(image.convert("RGB")), (0, 0, ink.shape[1], ink.shape[0]), k)], ws, 99  # words on artwork that cannot be read well: show the page itself
     for x, y, w in leaders:
         mate = min((v for v in ws if v[0][0] != "." and v[2] + .5 * v[4] < y < v[2] + 1.25 * v[4]), key=lambda v: max(v[1] - x - w, x - v[1] - v[3]), default=None)
         top, h, line = (mate[2], mate[4], mate[6]) if mate else (y - tall, tall, ("dots", y)); ws.append(("." * max(5, int(w / 3.2)), x, top, w, h, 99, line))
@@ -392,12 +414,12 @@ def read(image, k):
     long = [fit(r) for r in rows.values() if len(r) > 4]; high = lambda w: w[4] * (1 if re.search("[\u0900-\u097f]", w[0]) else 1.3); usual_high = st.median(high(w) for w in ws)  # figures are shorter than Hindi letters of the same size
     body = max(6, min(30, round(2 * min(1.35 * usual_high, max(.95 * usual_high, st.median(long) if len(long) > 2 else 1.1 * usual_high))) / 2)); segs = []
     flat = [b for b in hs if not any(t.bbox[0] - 3 <= b[0] / k and (b[0] + b[2]) / k <= t.bbox[2] + 3 and t.bbox[1] - 3 <= b[1] / k <= t.bbox[3] + 3 for t in tabs)]
-    lo, hi = min(w[1] for w in ws), edge([max(w[1] + w[3] for w in r) for r in rows.values()])
+    H, W = ink.shape; lo, hi = min(w[1] for w in ws), edge([max(w[1] + w[3] for w in r) for r in rows.values()])
     inn = {}  # one type size per table, so cells look alike
     for (home, _), r in rows.items():
         if home >= 0: inn.setdefault(next(n for n, t in enumerate(tabs) if cells[home] in t.cells), []).extend(high(w) for w in r if len(w[0]) > 1 and re.search(r"\w", w[0]))
     for (home, _), r in rows.items():
-        r.sort(key=lambda w: w[1]); h = st.median([w[4] for w in r if w[5] > 60 and len(w[0]) > 1] or [w[4] for w in r]); n = len(" ".join(w[0] for w in r)); size = body if h < 1.25 * tall else round(min(fit(r), body * h / tall * 1.15)) if n > 5 else round(body * h / tall) if h > 1.6 * tall and min(w[5] for w in r) > 80 else body; y = st.median(w[2] + w[4] for w in r) - size * .2; parts = [[r[0]]]
+        r.sort(key=lambda w: w[1]); h = st.median([w[4] for w in r if w[5] > 60 and len(w[0]) > 1] or [w[4] for w in r]); n = len(" ".join(w[0] for w in r)); size = max(6, round(2 * body * low / usual_high) / 2) if n > 5 and (low := st.median(high(w) for w in r)) < .74 * usual_high else body if h < 1.25 * tall else round(min(fit(r), body * h / tall * 1.15)) if n > 5 else round(body * h / tall) if h > 1.6 * tall and min(w[5] for w in r) > 80 else body; y = st.median(w[2] + w[4] for w in r) - size * .2; parts = [[r[0]]]
         full = home < 0 and r[0][1] < lo + 6 * size and r[-1][1] + r[-1][3] > hi - 2 * size  # a justified line has wide gaps, but it is one line
         for p, w in zip(r, r[1:]): parts.append([w]) if w[1] - p[1] - p[3] > (4 if full and sum(len(v[0]) for v in parts[-1]) > 5 else 2.2) * size else parts[-1].append(w)
         if home >= 0: v = inn[next(n for n, t in enumerate(tabs) if cells[home] in t.cells)]; size = min(body, max(6, round(2 * body * st.median(v) / usual_high) / 2)) if v else body; size = max(6, .75 * size, min(size, int(2 * (cells[home][2] - cells[home][0] - 9) / 1.06 / max(_wide(" ".join(w[0] for w in q)) for q in parts)) / 2))  # a cell's line must fit the cell
@@ -410,7 +432,7 @@ def read(image, k):
                 box = slice(int(w[2] * k), int((w[2] + w[4]) * k)), slice(int(w[1] * k), int((w[1] + w[3]) * k)); tone = np.median(a[box][ink[box]], 0) if ink[box].any() else (0,) * 3
                 spans.append(layout.Span(w[0] + (" " if n < len(q) - 1 else ""), size, bool(bold), underline=allund or line[n], color=_tone(tone) if np.ptp(tone) > 70 or min(tone) > 180 else None, hindi=bool(re.search("[\u0900-\u097f]", w[0])), unsure=w[5] < (55 if re.search(r"\d", w[0]) else 35)))
             segs.append(layout.Seg(q[0][1], q[-1][1] + q[-1][3], y, size, spans))
-    out = []; free = segs
+    segs.sort(key=lambda s: s.y); _serials(segs); rules = [(x / k, (x + w) / k, y / k) for x, y, w, _ in flat if w > .3 * W and not any(s.x0 < (x + w / 2) / k < s.x1 and -2 < y / k - s.y < .5 * s.size and w / k < 1.3 * (s.x1 - s.x0) for s in segs)]; out = []; free = segs
     for t in tabs:
         x0, y0, x1, y1 = t.bbox; inside = [s for s in free if x0 < (s.x0 + s.x1) / 2 < x1 and y0 < s.y - s.size * .3 < y1]
         tb = inside and layout._table(t, inside, [], [(dict(x0=b[0] / k, top=b[1] / k, x1=b[2] / k, bottom=b[3] / k), _tone(b[4])) for b in bands])
@@ -428,5 +450,10 @@ def read(image, k):
                 room = sum(t.heights[i:i + c[2]]) / sum(len(p.lines) for p in c[0])
                 for p in c[0]: p.exact = True; p.pitch = max(p.lines[0].size, min(p.pitch, room - .5))
     for p in [b for b in out if isinstance(b, layout.Para) and len(b.lines) == 1 and b.align == "left"]: p.right = -max(0, min(30, W / k - hi - 16))  # a short line may run into the margin rather than wrap
+    ps = [b for b in out if isinstance(b, layout.Para)]
+    for x0, x1, y in rules:  # long rules under a letterhead or over a footer
+        up = [p for p in ps if -2 < y - (p.y + p.pitch * (len(p.lines) - 1)) < 22]; dn = [p for p in ps if 0 < p.y - y < 30]
+        if up and not up[-1].rule: up[-1].rule = "bottom"
+        elif dn and not dn[0].rule: dn[0].rule = "top"
     out.sort(key=lambda b: b.y); _fit(out, H / k, edge([s.x1 for s in segs]))
     return [p for p in shots[:20] + [_photo(a, m, k, own) for m in marks[:20]] if p] + out, ws, st.mean(w[5] for w in ws)

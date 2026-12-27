@@ -72,7 +72,7 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
                 out.append(dict(width=W, height=H, blocks=[layout.Picture(pic, 15, W * k, H * k, 15, H)] if pic else [], border=False, left=15, right=W - 15, top=15, bottom=H - 15)); continue
             got = seen.get(i + 1); ready = got if got and not isinstance(got[0], dict) else None
             bs, border = (ready, False) if ready else layout.page_blocks(page, kinds, None if got and scan.covered(page) > .6 else render, got)
-            W, H = (float(v) / (shrink(i + 1) if ready else 1) for v in (page.width, page.height))
+            W, H = (v / shrink(i + 1) for v in img[i].get_size()) if ready else (float(page.width), float(page.height))  # scans: the size that is shown, turned and cropped
             xs = [(s.x0, s.x1) for b in bs if isinstance(b, layout.Para) for l in b.lines for s in l.segs]
             tb = [b for b in bs if isinstance(b, layout.Table)]
             left = min([a for a, _ in xs] + [W - 20] + [t.x0 for t in tb if ready]) if xs or tb and ready else 50
