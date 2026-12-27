@@ -1,12 +1,12 @@
 # Going live
 
 ## 1. Buy the name
-`shuddhpdf.com` and `shuddhpdf.in` looked unregistered on 27 December 2026. Check again before paying, and search for existing trademarks. To use another name, set `SITE_NAME`.
+`hindipdftoword.com` and `hindipdftoword.in` looked unregistered on 27 December 2026. Check again before paying, and search for existing trademarks. To use another name, set `SITE_NAME`.
 
 ## 2. Host it
 Any host that runs a Dockerfile works. Reading scans needs real CPU: plan for 1–2 CPUs and 2 GB memory. Google Cloud Run in Mumbai is a good fit, because it costs little while nobody is using it. Check current prices first.
 ```
-gcloud run deploy shuddhpdf --source . --region asia-south1 --allow-unauthenticated \
+gcloud run deploy hindi-pdf-to-word --source . --region asia-south1 --allow-unauthenticated \
   --cpu 2 --memory 2Gi --max-instances 1 --concurrency 20 --timeout 300 \
   --set-env-vars SITE_URL=https://YOUR-DOMAIN,PROXY_HOPS=1,SECRET_KEY=$(openssl rand -hex 32)
 ```

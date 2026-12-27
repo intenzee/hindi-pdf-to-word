@@ -9,7 +9,7 @@ from .content import PAGES, UI, LEGAL
 from .quota import FREE, Quota
 
 HERE = pathlib.Path(__file__).parent
-NAME = os.getenv("SITE_NAME", "ShuddhPDF"); SITE = os.getenv("SITE_URL", "http://localhost:8000").rstrip("/")
+NAME = os.getenv("SITE_NAME", "Hindi PDF to Word"); SITE = os.getenv("SITE_URL", "http://localhost:8000").rstrip("/")
 MAX_MB, MAX_PAGES, WAIT = int(os.getenv("MAX_MB", "15")), int(os.getenv("MAX_PAGES", "50")), int(os.getenv("CONVERT_SECONDS", "150"))
 HOPS = int(os.getenv("PROXY_HOPS", "0"))  # how many trusted proxies sit in front of the app
 MultiPartParser.spool_max_size = (MAX_MB + 2) * 1024 * 1024  # uploads stay in memory, as the privacy page promises

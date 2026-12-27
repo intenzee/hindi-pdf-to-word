@@ -1,4 +1,4 @@
-# ShuddhPDF
+# Hindi PDF to Word
 
 Turns Hindi PDFs into Word files with real, editable Hindi, keeping the layout.
 Most converters fail on these files because the Hindi is stored as English letters (Kruti Dev, DevLys), scrambled, or only a picture.
@@ -31,3 +31,5 @@ uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requi
 Scans also need `tesseract` and the `hin` and `eng` files from tessdata_best in `models/`. The Dockerfile does this for you.
 
 Going live and SEO: see `docs/LAUNCH.md`.
+
+Made by Tanmoy Roy
