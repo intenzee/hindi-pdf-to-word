@@ -263,6 +263,7 @@ def _second(ws, text, k, new=None):
     for w in ws: rows.setdefault(w[6], []).append(w)
     for n in new: at.setdefault(int(n[2] // 20), []).append(n)
     hindi = {i for i, r in rows.items() if len(r) > 1 and sum(deva(w[0]) for w in r) > .5 * sum(deva(w[0]) or latin(w[0]) for w in r)}; old = sum(bool(re.search("[०-९]", w[0])) for w in ws) >= 3  # the page counts १२३
+    page = sum(deva(w[0]) for w in ws) > .9 * sum(deva(w[0]) or latin(w[0]) for w in ws); stray = {i for i, r in rows.items() if page and i not in hindi and any(latin(w[0]) for w in r) and all(len(w[0]) < 6 for w in r)}; hindi |= stray  # a short "TAT - 3" on a Hindi page
     def twin(w, loose=4):
         near = [n for b in range(int(w[2] // 20) - 1, int(w[2] // 20) + 2) for n in at.get(b, ()) if abs(n[1] - w[1]) < loose and abs(n[1] + n[3] - w[1] - w[3]) < 2.3 * loose and min(n[2] + n[4], w[2] + w[4]) - max(n[2], w[2]) > .5 * w[4]]
         return min(near, key=lambda n: abs(n[1] - w[1]) + abs(n[1] + n[3] - w[1] - w[3]), default=None)
@@ -270,13 +271,13 @@ def _second(ws, text, k, new=None):
         t, c = w[0], w[5]; hit = twin(w) if w[6] in hindi or deva(t) else None; digits = re.sub("[^0-9]", "", t)
         if hit:
             u, v = hit[0], hit[5]; also = re.sub("[^0-9]", "", u)
-            if old and re.fullmatch(r"\W*\w{1,4}\W*", t) and digits and re.fullmatch(r"\W*[०-९]{1,4}\W*", u) and v > 40: t, c = u, max(v, 61)  # on such pages the first reader takes १ for 9
+            if old and re.fullmatch(r"\W*\w{1,4}\W*", t) and (digits or latin(t)) and re.fullmatch(r"\W*[०-९]{1,4}\W*", u) and v > 40: t, c = u, max(v, 61)  # on such pages the first reader takes १ for 9
             elif re.fullmatch(r"\(?[23]0?[0-9]?[90]0\)?", t) and STATE.match(u): t, c = "उ0प्र0" if "उ" in u else "म0प्र0", 80  # 3090 is how it sees उ0प्र0
             elif digits.strip("0"):
                 if digits == also and (len(digits) > 1 or t == u) and v > 15: c = max(c, 61)
                 elif digits.replace("1", "") != also.replace("1", "") and v > 60: c = min(c, 50)  # the Hindi reader drops the figure 1, so that alone is no difference
             elif t == u: c = max(c, 61) if v > 25 else c
-            elif not web(t) and not re.search("[A-Za-z]{9}", t) and not (re.fullmatch(r"\W*[A-Z]{3,}\W*", t) and c > 80) and deva(u) and not also.strip("0") and not re.search(r"(?<![\u0900-\u097f])0|[A-Za-z]", u) and len(re.findall("[\u0900-\u0963]", u)) > .4 * len(u):
+            elif not web(t) and not re.search("[A-Za-z]{9}", t) and not (re.fullmatch(r"\W*[A-Z]{3,}\W*", t) and c > 80 and w[6] not in stray) and deva(u) and not also.strip("0") and not re.search(r"(?<![\u0900-\u097f])0|[A-Za-z]", u) and len(re.findall("[\u0900-\u0963]", u)) > .4 * len(u):
                 gain = score(u, v) - score(t, c)
                 if gain > 4 and v > 40: t, c = u, v if _known(u) or v > 80 else min(v, 33)
                 elif abs(gain) < 25 and re.sub(r"\W", "", t) != re.sub(r"\W", "", u) and not (_known(t) and not _known(u)): c = min(c, 33)
@@ -291,7 +292,7 @@ def _second(ws, text, k, new=None):
         t = w[0]; b = re.sub(r"[^\u0900-\u0963]", "", t); kin = seen.get(flat(b), {}) if len(b) > 4 and not digits_in(t) else {}; best = max(kin, key=kin.get, default=b)
         if best != b and b in t and kin[best] >= 2 and kin.get(b, 9) == 1 and not _known(b): t = t.replace(b, best)
         c = w[5]; beside = [q for q in out[max(0, n - 1):n] + out[n + 1:n + 2] if q[6] == w[6]]
-        if w[6] in hindi and latin(t) and not web(t) and not any(latin(q[0]) for q in beside) and (c < 88 or len(re.findall("[A-Za-z]", t)) < 3): c = min(c, 33)  # a lone Latin scrap in a Hindi line
+        if w[6] in hindi and latin(t) and not web(t) and not any(latin(q[0]) for q in beside) and (c < 88 or w[6] in stray or len(re.findall("[A-Za-z]", t)) < 3): c = min(c, 33)  # a lone Latin scrap in a Hindi line
         if re.search(r"[0-9][\u0904-\u0939][-/.]", t): c = min(c, 45)  # a letter stuck to a figure
         out[n] = (t, *w[1:5], c, w[6])
     return out
@@ -424,6 +425,10 @@ def _cells(tabs, got, big, spots, k):
             if len(digits(best)) < max(len(digits(a)), len(digits(b))): best = max(a, b, key=lambda v: len(digits(v)))  # never lose a figure
             if digits(a) != digits(b) and digits(best) and not (sure(best, c) > 90 and best is a): best = [(*w[:5], min(w[5], 30), w[6]) if re.search(r"\d", w[0]) else w for w in best]  # readers disagree: show it as doubtful
             first[c] = best
+    for col in cols.values():  # a few Latin scraps in a column of Hindi are misreadings
+        said = [w[0] for c in col for w in first.get(c, []) if re.search(r"[^\W\d_]", w[0])]
+        if len(said) > 3 and 0 < sum(map(roman, said)) < .3 * len(said):
+            for c in col: first[c] = [(*w[:5], min(w[5], 33), w[6]) if roman(w[0]) and re.search("[\u0900-\u097f]", "".join(said)) else w for w in first.get(c, [])]
     return [w for v in first.values() for w in v]
 
 
@@ -439,6 +444,7 @@ def _counted(tabs, ws):
                 if len(v) == 1 and len(want) > 2 and max(map(want.count, want)) > 2:
                     n = max(want, key=want.count); at = next(q for q, w in enumerate(ws) if w is v[0]); same = num[i] == n
                     if same or v[0][5] < 60 and len(v[0][0]) < 4: ws[at] = (v[0][0] if same else str(n), *v[0][1:5], 90, v[0][6])
+                    else: ws[at] = (*v[0][:5], 30, v[0][6])  # its neighbours say otherwise: shown as doubtful
     return ws
 
 
@@ -486,7 +492,7 @@ def _fit(bs, H, right):
         if tabbed and len(b.lines) == 1: return 1 + (last.x0 + 1.06 * f * _wide("".join(s.text for s in last.spans)) * last.size > right + 20)
         return max(len(b.lines) if f == 1 else 1, int(np.ceil(1.05 * f * sum(_wide(l.text) * l.size for l in b.lines) / room)))
     plans = [(1, 1, 1), (.75, 1, 1), (.5, 1, 1), (.5, .95, 1), (.35, .92, 1), (.3, .9, .96), (.2, .88, .92), (.15, .86, .88), (.1, .82, .84), (.1, .75, .78), (.1, .7, .7)]
-    def high(g, p, f): return [max(1.1 * z * f, b.pitch * p) * lines(b, f) if para(b) else sum(_rows(b, p, f)) + .6 * len(b.heights) + 2 if b.heights else _wrap(b, p, f) for b, z in zip(bs, size)]
+    def high(g, p, f): return [max(1.1 * z * f, b.pitch * p) * lines(b, f) if para(b) else sum(_rows(b, p, f)) + (.6 if len(b.heights) < 30 else 1) * len(b.heights) + 2 if b.heights else _wrap(b, p, f) for b, z in zip(bs, size)]
     g, p, f = next((q for q in plans if top + sum(high(*q)) + sum(v * q[0] if v > 3 else v for v in gaps) < H - 44), plans[-1]); y = top
     for b, z, gap in zip(bs, size, [0] + [v * g if v > 3 else v for v in gaps]):
         y += gap
@@ -575,7 +581,9 @@ def read(image, k):
     ws = [w for w in ws if w[6][0] not in ("cell", "dash")]; ws = (_second(ws, page, k, hin.result()) if hin else ws) + cw; left = ink & ~drawn & ~_grow(tint, 5)
     _strike(left, ws, k); lost = sum(n for *_, n in _comps(left) if n > 1.5 * k * k)
     if lost > (.04 if hin else .12) * ink.sum():  # the first look skipped some print: read just what is left
-        more = _sane(ocr.words(np.where(_grow(left, 3), text, 255).astype(np.uint8), k, 11), tall, 60); ws += [(*w[:6], ("more", *w[6])) for w in more]; _strike(left, more, k)
+        more = _sane(ocr.words(np.where(_grow(left, 3), text, 255).astype(np.uint8), k, 11), tall, 60)
+        if sum(bool(re.search("[\u0904-\u0939]", w[0])) for w in ws) > .8 * len(ws): more = [w for w in more if not re.fullmatch(r"\W*[A-Za-z]{1,2}\W*", w[0])]  # a scrap, or a list number like २
+        ws += [(*w[:6], ("more", *w[6])) for w in more]; _strike(left, more, k)
     def touched(w): box = slice(max(0, int(w[2] * k)), int((w[2] + w[4]) * k)), slice(max(0, int((w[1] - 8) * k)), int((w[1] + w[3] + 8) * k)); return pen[box].sum() > .1 * max(1, ink[box].sum())
     if pen.any(): ws = [(*w[:5], min(w[5], 45), w[6]) if re.search(r"\d", w[0]) and touched(w) else w for w in ws]  # a pen stroke over or beside a figure may have taken part of it
     for r in list(_scrawl(ws, tall)):
@@ -591,13 +599,13 @@ def read(image, k):
         got = [w for w in ws if inside(w, m)]; box = slice(max(0, int(m[1])), int(m[3])), slice(max(0, int(m[0])), int(m[2]))
         if got and sum(len(w[0]) for w in got) < 12 and max(w[5] * (len(w[0]) > 3) for w in got) < 85: ws = [w for w in ws if w not in got]; left[box] |= ink[box]
     if tabs: ws = _counted(tabs, ws); _strike(left, ws, k)
-    starts = {}; tries = 0
+    starts = {}; tries = 0; old = sum(bool(re.search("[०-९]", w[0])) for w in ws) >= 3
     for w in ws: starts[w[6]] = min(starts.get(w[6], w), w, key=lambda v: v[1])
     for x, y, w, h, n in _comps(_grow(left, 4 * k)):  # a list number standing alone is easily overlooked
         x, y, w, h = x / k + 2, y / k + 2, w / k - 4, h / k - 4; mate = next((v for v in starts.values() if 2 < v[1] - x - w < 45 and v[2] - 3 < y + h / 2 < v[2] + v[4] + 3), None)
         if tries < 12 and mate and .4 * tall < h < 1.5 * tall and w < 3 * tall and n > 2 * k * k:
-            tries += 1; z = text[max(0, int((y - 2) * k)):int((y + h + 2) * k), max(0, int((x - 2) * k)):int((x + w + 2) * k)]; v = ocr.words(cv2.copyMakeBorder(z, 40, 40, 40, 40, cv2.BORDER_CONSTANT, value=255), k, 7, "eng"); t = "".join(u[0] for u in v)
-            if re.fullmatch(r"\(?(\d{1,3}|[a-z]|[ivx]{1,4})[.)]{1,2}", t) and v[0][5] > 30: ws.append((t, x, mate[2], w, mate[4], v[0][5], mate[6])); _strike(left, ws[-1:], k)
+            tries += 1; z = text[max(0, int((y - 2) * k)):int((y + h + 2) * k), max(0, int((x - 2) * k)):int((x + w + 2) * k)]; v = ocr.words(cv2.copyMakeBorder(z, 40, 40, 40, 40, cv2.BORDER_CONSTANT, value=255), k, 7, "hin" if old else "eng"); t = "".join(u[0] for u in v)
+            if re.fullmatch(r"\(?([0-9०-९]{1,3}|[a-z]|[ivx]{1,4})[.)]{1,2}", t) and v[0][5] > 30: ws.append((t, x, mate[2], w, mate[4], v[0][5], mate[6])); _strike(left, ws[-1:], k)
     for x, y, w, h, n in _comps(left):  # round dots before a line are list marks
         if 1.8 * k < w < 7 * k and .7 < w / h < 1.4 and n > .6 * w * h:
             mate = min((v for v in ws if 3 < v[1] - (x + w) / k < 32 and v[2] < (y + h / 2) / k < v[2] + v[4]), key=lambda v: v[1], default=None)
