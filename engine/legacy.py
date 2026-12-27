@@ -24,7 +24,32 @@ MAP = {}
 for _part in _TABLE.replace("\n", "|").split("|"):
     _k, _v = _part.split(" ", 1)
     MAP[_k] = _v.replace("I", I)
-MAP.update({"|": "द्य", "f": I, "Z": REPH, "±": REPH + "ं", "Æ": "र्" + I, "Ç": IM, "É": "र्" + IM, "Ê": "ी" + REPH, "\xa0": " ", "\xad": ".", "\ue004": ".", "\ue005": "", "\ue010": "ध", "\ue011k": "त्र", "\ue011": "त्र्"})
+MAP.update({"|": "द्य", "f": I, "Z": REPH, "±": REPH + "ं", "Æ": "र्" + I, "Ç": IM, "É": "र्" + IM, "Ê": "ी" + REPH, "\xa0": " ", "\xad": ".", "\ue004": ".", "\ue005": "", "\ue012": "”", "\ue010": "ध", "\ue011k": "त्र", "\ue011": "त्र्"})
+
+# C-DAC's DV fonts (Yogesh, Surekh ...) in their two layouts. A letter is typed as its left part, then an upright (Ö or É), and
+# wide letters end in a tail (ü ú ...) that says nothing. Each code below was read off its drawn shape; I = ि, R = र् typed after its letter.
+_DVB = '''Ö ा|Û क|\x8d क|Œ क्|Ü ख्|\x8f ख्|Ý ग्|÷ ग्|‘ घ्|’ ङ|“ च्|” छ|• ज्|— झ्|™ ट|š ठ|› ड|œ ढ|Þ ण्|(cid:27) ण्|Ÿ त्|£ थ्|¤ द|¬ ध्|® न्|\xad न्|− न्|¯ प्|± फ|° फ्|² ब्|³ भ्|´ म्
+µ य्|¶ ्य|¸ र|· ऱ्|» ल्|ô ळ|¾ व्|¿ श्|À श्|Â ष्|Ã स्|Æ ह|Å ह्|õ क्ष्|¡ त्र्|– ज्ञ्|Á श्र्|Ä स्र्|¢ त्त्|ª द्य|« द्व|¨ द्ध|§ द्द|¦ द्र|© द्म|¥ दृ|¼ ट्ट|ø ड्ड|¹ रु|º रू|Ê ह्य|É ह्म|Ç हृ|½ ट्ठ|˜ ञ्
+† अ|‡ इ|ˆ उ|‰ ऊ|Š ऋ|‹ ए|× I|Ø Iं|Ù RI|Ú RIं|ß ी|à ीं|á ीR|ã ु|æ ू|è ू|é ृ|ê े|ë ें|ì ेR|í ेंR|î ै|ï ैं|ð ैR|ò ॅ|Ó ं|Ñ ँ|Ô R|Õ Rं|Ï ्र|Î ्र|Ò ्र|Ð ्र|ç ्रू|Ì ़|Í ़|Ë ्|„ ः|… ।'''
+_DVT = '''É ा|E क|C क्|J ख्|M ग्|P घ्|R ङ|S च्|U छ|V ज्|Z झ्|] ट|` ठ|b ड|f ढ|h ण्|i त्|l थ्|n द|v ध्|x न्|{ प्|¡ फ|¤ ब्|¦ भ्|¨ म्|ª य्|¬ ्य|® र|\xad ऱ्|± ल्|³ ळ|´ व्|¶ श्|¹ ष्|º स्|½ ह
+I क्ष्|j त्र्|¸ श्र्|k त्त्|t द्य|u द्व|r द्ध|G क्र|¯ रु|° रू|+ अ|< इ|= उ|B ए|Ê I|Î I|Ë Iं|Ì RI|Ò ी|Ó ीं|Ô ीR|Õ ींR|Ö ु|Ú ू|Þ ृ|ä े|å ें|æ ेR|è ै|ì ॅ|Æ ं|Ç R|Å ्र'''
+
+
+def _dv(table, tails, same, base):
+    """-> (the letters of a layout as private codes, what each code says)"""
+    m = {k: v.replace("RI", "र्I").replace("Iं", IM).replace("R", REPH).replace("I", I) for k, v in (x.split(" ", 1) for x in table.replace("\n", "|").split("|"))}
+    m = {**{c: c for c in same + "0123456789"}, **dict.fromkeys(tails, ""), **m}
+    return {k: chr(base + i) for i, k in enumerate(m)}, {chr(base + i): v for i, v in enumerate(m.values())}
+
+
+DVB, _m1 = _dv(_DVB, "üúûýþ", "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,:;/()[]-+%_~<>\"?&=#@", 0xE100)
+DVT, _m2 = _dv(_DVT, "ùúûüýþòóôõöø÷", ".,:;/()-|", 0xE200)
+MAP.update(_m1); MAP.update(_m2)
+MAP[DVT["|"]] = "प्र्"
+MAP.update({chr(0xE300 + i): "०१२३४५६७८९"[i] for i in range(10)})
+# Walkman-Chanakya905 is Kruti Dev's layout with a few keys of its own, again read off the drawn shapes.
+_WALKMAN = dict(zip("_¹º¶¸¼Ä×/=", [*map(chr, range(0xE320, 0xE328)), "\ue010", "\ue011"])); MAP.update(zip(_WALKMAN.values(), (";", "[", "]", "“", "”", "द्ध", "ङ", "ञ्")))
+_WALKMAN_OK = set(map(chr, range(33, 127))) | set(_WALKMAN) | set("ÙªÑíèâñ")
 # "f" + "=k" is त्रि, while a bare "=k" is त्रा
 _KEYS = re.compile("|".join(sorted(map(re.escape, MAP), key=len, reverse=True)))
 
@@ -36,7 +61,7 @@ _SWAPS = [re.compile(p) for p in (
     f"({_CL}[\u093e-\u094c\u0901\u0902\u0945{I}{IM}]*\u094d?)({REPH})",       # and र् after it
     "([\u0901\u0902])([\u093e-\u094c])",  # dot typed before the vowel sign
     "([\u093e-\u094c\u0901\u0902]+)(\u093c)", "([\u0941-\u0948])(\u094d\u0930)")]
-_FIX = [("आॅ", "ऑ"), ("ाॅ", "ॉ"), ("ॉॅ", "ॉ"), ("अो", "ओ"), ("अौ", "औ"), ("अा", "आ"), ("ाे", "ो"), ("ाै", "ौ"), ("एे", "ऐ"), ("इर्", "ई"), ("र््र", "र्र"), ("ेा", "ो"), ("ैा", "ौ"), ("ाा", "ा"), ("ॅा", "ॉ"), ("ोे", "ो"), ("ौै", "ौ"), ("[ेै]ै|ैे", "ै"), ("‘‘", "“"), ("’’", "”")]
+_FIX = [("आॅ", "ऑ"), ("ाॅ", "ॉ"), ("अॉ", "ऑ"), ("अाे|आे", "ओ"), ("अाै|आै", "औ"), ("ाॅ", "ॉ"), ("ॉॅ", "ॉ"), ("अो", "ओ"), ("अौ", "औ"), ("अा", "आ"), ("ाे", "ो"), ("ाै", "ौ"), ("एे", "ऐ"), ("इर्", "ई"), ("र््र", "र्र"), ("ेा", "ो"), ("ैा", "ौ"), ("ाा", "ा"), ("ॅा", "ॉ"), ("ोे", "ो"), ("ौै", "ौ"), ("[ेै]ै|ैे", "ै"), ("‘‘", "“"), ("’’", "”")]
 _HALF_LEG = re.compile("(?<=[\u0915-\u0939])\u094d([\u0941-\u0948\u0901\u0902]*)\u093e")  # a half letter + its upright, with a sign typed in between
 _TWICE = re.compile("([\u0901\u0902\u0941-\u094d\u093c])\\1+")
 # ":" and visarga share a key. Mid-word it is visarga; at a word's end only in words like these.
@@ -58,8 +83,10 @@ def convert(s: str):
     s = re.sub(r"(?<=[0-9])\.(?=[0-9\s]|$)", "\ue004", s)  # a real full stop after a number
     s = re.sub(r"(?<![^\s])\((?=[^\s()])([^()]{0,90}?)\)(?=[\s\]&A]|$)", lambda m: "¼" + m[1] + "½", s)  # fonts of this family that kept ordinary brackets
     s = re.sub("(?<=Z)([sSkhaqw~]*)Z|(?<=([zª]))[zª]", lambda m: (m[1] or "") + "\ue005", s)  # a stroke typed twice looks like one
+    s = re.sub("\ue012(?=[A-Za-z;])", "'", s)  # before a letter it is half of श, not a closing quote
     s = re.sub("(?<=[A-Za-z~+])„(?=[A-Za-z<])", "–", s)
     t, ix = _splice(s, list(range(len(s))), _KEYS, lambda m: [(MAP[m[0]], [min(m.start() + i, m.end() - 1) for i in range(len(MAP[m[0]]))])])
+    t, ix = _splice(t, ix, _HALF_LEG, lambda m: [(m[1], ix[m.start(1):m.end(1)])])
     for rx in _SWAPS: t, ix = _splice(t, ix, rx, lambda m: [(m[2], ix[m.start(2):m.end(2)]), (m[1], ix[m.start(1):m.end(1)])])
     t, ix = _splice(t, ix, re.compile(f"[{I}{IM}{REPH}]"), lambda m: [({I: "ि", IM: "िं", REPH: "र्"}[m[0]], [ix[m.start()]] * (1 if m[0] == I else 2))])
     t, ix = _splice(t, ix, _TWICE, lambda m: [(m[1], [ix[m.start()]])])
@@ -71,6 +98,19 @@ def convert(s: str):
     return "".join(t), ix
 
 
+_OWN = re.compile(r"dvb?w?[-_ ]?tt[-_ ]?(?:yogesh|surekh)|walkman[-_ ]?chanakya", re.I)
+
+
+def own_codes(name, letters):
+    """For the fonts above: letter -> private code, or None when the file uses a letter nobody has checked. False for all other fonts."""
+    n = name.split("+")[-1]
+    if not _OWN.search(n): return False
+    if n.lower().startswith("w"): return _WALKMAN if all(t in _WALKMAN_OK for t in letters if t.strip()) else None
+    table = DVB if re.match("dvb", n, re.I) else DVT
+    if any(t not in table for t in letters if t.strip()): return None
+    return table if re.search("en(?![a-z])|en(?=normal|bold|italic)", n, re.I) else {**table, **{str(i): chr(0xE300 + i) for i in range(10)}}  # "EN" fonts draw 123, the others १२३
+
+
 def variant(wide):
     """Sister fonts put a different shape on a few keys. The width of the shape tells: wide[letter] at size 1."""
     n = wide.get("u") or 0; r = lambda k: wide[k] / n if n and k in wide else None; out = {}
@@ -79,7 +119,7 @@ def variant(wide):
     if r("(") and r(")") and r("(") > .5 and r(")") < .9: out.update({"(": "¼", ")": "½"})  # ordinary brackets
     for q in "‘’“”'\"":  # some PDF makers name the keys ' and " the other way round; श is wide, ष narrow
         w = wide.get(q, 0) / (n or .492)
-        if w and (q not in "'\"" or .35 < w < 1.1): out[q] = "ß" if w > 1.5 else "'" if w > .61 else '"'
+        if w and (q not in "'\"" or .35 < w < 1.1): out[q] = "\ue012" if w > 1.5 else "'" if w > .61 else '"'
     return out
 
 

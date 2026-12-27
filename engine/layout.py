@@ -51,6 +51,7 @@ class Line:
 class Para:  # left, right, first and tabs are measured from base (and edge), the sides of the text area it sits in
     lines: list; align: str = "left"; left: float = 0; right: float = 0; first: float = 0; before: float = 0; pitch: float = 0; rule: str = ""; tabs: list = field(default_factory=list); y: float = 0
     base: float | None = None; edge: float | None = None; shade: str | None = None
+    x0 = property(lambda s: min(l.x0 for l in s.lines)); x1 = property(lambda s: max(l.x1 for l in s.lines)); bottom = property(lambda s: s.lines[-1].y + s.lines[-1].size * .25)
 
 
 @dataclass
@@ -97,8 +98,22 @@ _FACES = [(re.compile(k, re.I), v) for k, v in (("courier|consolas|\\bmono", "Co
 def _bold(fn): return bool(re.search("bold|black|heavy|semibold|demi", fn, re.I)) and "semilight" not in fn.lower()
 
 
+def _true_widths(pages):
+    """Some fonts state widths several times too big while every letter is placed by hand. The step to the next letter tells the real width."""
+    step, by = defaultdict(list), defaultdict(list)
+    for p in pages:
+        for c in p.chars: by[c["fontname"]].append(c)
+        for a, b in zip(p.chars, p.chars[1:]):
+            w = a["x1"] - a["x0"]
+            if w > 0 and a["fontname"] == b["fontname"] and a["bottom"] == b["bottom"] and b["x0"] > a["x0"]: step[a["fontname"]].append((b["x0"] - a["x0"]) / w)
+    for f, v in step.items():
+        if len(v) > 20 and (k := st.median(v)) < .6:
+            for c in by[f]: c["x1"] = c["x0"] + (c["x1"] - c["x0"]) * k
+
+
 def fonts_of(pages):
-    text, wide, runs = defaultdict(list), defaultdict(lambda: defaultdict(list)), defaultdict(list)
+    _true_widths(pages)
+    text, wide, runs, ends = defaultdict(list), defaultdict(lambda: defaultdict(list)), defaultdict(list), defaultdict(dict)  # ends: narrowest and widest shape of a letter
     for p in pages:
         prev = None
         for c in p.chars:
@@ -106,6 +121,7 @@ def fonts_of(pages):
             if prev and prev["fontname"] == f and abs(prev["top"] - c["top"]) > c["size"] * .5 and not prev["text"].isspace() and not t.isspace(): text[f].append(" ")
             text[f].append(t); w = (c["x1"] - c["x0"]) / (c["size"] or 1)
             if len(wide[f][t]) < 5: wide[f][t].append(w)
+            if c.get("upright") and "matrix" in c and c["size"] > 1 and c["matrix"][0] * c["matrix"][3] > 0: v = w * c["matrix"][3] / c["matrix"][0]; a, b = ends[f].get(t, (v, v)); ends[f][t] = min(a, v), max(b, v)
             if len(runs[f]) < 4000: runs[f].append((t, c["x0"] / (c["size"] or 1), c["x1"] / (c["size"] or 1), round(c["top"]), c.get("upright", True)))
             prev = c
     k = Fonts(); k.boxes = {f for f, t in text.items() if len({x for x in t if x.strip()}) == 1}  # fonts used for one shape only: a box to tick
@@ -116,9 +132,13 @@ def fonts_of(pages):
             if k[f] == "plain": k[f] = legacy.font_kind(f, t, True)
     for f in k:
         w = {t: st.median(v) for t, v in wide[f].items() if len(t) == 1}; name = f.split("+")[-1]; k.bold[f] = _bold(name)
-        if k[f] == "legacy": k.swap[f] = legacy.variant({chr(ord(t) - 0xF000) if 0xF020 <= ord(t) <= 0xF0FF else t: v for t, v in w.items()})
+        own = legacy.own_codes(name, text[f]) if k[f] != "plain" else False
+        if own is not False:
+            if own and any(b - a > .03 for t, (a, b) in ends[f].items() if t.strip()): own = None  # two widths: the file uses one letter for two shapes, so only reading helps
+            k[f], k.swap[f] = "legacy" if own else "old_other", own or {}
+        elif k[f] == "legacy": k.swap[f] = legacy.variant({chr(ord(t) - 0xF000) if 0xF020 <= ord(t) <= 0xF0FF else t: v for t, v in w.items()})
         if k[f] == "legacy" or re.search("[\u0915-\u0939]", joined[f]):
-            k.face[f] = "Nirmala UI"; k.scale[f] = 1 if "nirmala" in name.lower() else _hindi_scale(runs[f], w.get(" ", .3), k[f] == "legacy", k.bold[f]); continue
+            k.face[f] = "Nirmala UI"; k.scale[f] = 1 if "nirmala" in name.lower() else _hindi_scale(runs[f], w.get(" ", .3), k[f] == "legacy" and k.swap[f], k.bold[f]); continue
         face = next((v for r, v in _FACES if r.search(name)), None)
         if not face:
             face, heavy, off = metrics.nearest(w); mono = {round(v, 2) for t, v in w.items() if t.isalnum()}
@@ -131,7 +151,7 @@ def fonts_of(pages):
     return k
 
 
-def _hindi_scale(run, space, leg, bold):
+def _hindi_scale(run, space, leg, bold):  # leg: letters an old font swaps, False for Unicode
     """Size of Nirmala UI that fills a line as this font does (halfway between matching the letters and matching the line)."""
     words, cur = [], []
     for t, a, b, top, up in run + [(" ", 0, 0, 0, True)]:
@@ -139,9 +159,9 @@ def _hindi_scale(run, space, leg, bold):
         if t.isspace() or cur and (abs(a - cur[-1][2]) > .3 or top != cur[-1][3]):
             if len(cur) > 2: words.append(("".join(c[0] for c in cur), cur[-1][2] - cur[0][1]))
             cur = []
-        if not t.isspace(): cur.append((t, a, b, top))
-    pairs = [(w, metrics.width(legacy.to_unicode(t) if leg else t, "Nirmala UI", bold)) for t, w in words]; pairs = [(a, b) for a, b in pairs if b and .4 < a / b < 1.8]
-    if len(pairs) < 8: return LEGACY_SCALE if leg else 1
+        if not t.isspace(): cur.append((leg.get(t, t) if leg else t, a, b, top))
+    pairs = [(w, metrics.width(legacy.to_unicode(t) if leg is not False else t, "Nirmala UI", bold)) for t, w in words]; pairs = [(a, b) for a, b in pairs if b and .4 < a / b < 1.8]
+    if len(pairs) < 8: return LEGACY_SCALE if leg is not False else 1
     r = st.median(a / b for a, b in pairs); n = len(pairs); b = sum(b for _, b in pairs)
     return min(1.15, max(.65, (r + (r * b + n * min(space, .6)) / (b + n * .273)) / 2))
 
@@ -166,7 +186,7 @@ def ink(page):
             else: y0 = y1 = (y0 + y1) / 2
             if fill or line: stroke(x0, y0, x1, y1, max(.25, min(w, h) if fill else lw), col if fill else edge)
             return
-        if fill and col != WHITE and (col or r.get("non_stroking_color") is not None): k.fills.append((x0, y0, x1, y1, col or "000000"))
+        if fill and col != WHITE and (col or r.get("non_stroking_color") is not None and not re.search("[A-Za-z]", str(r["non_stroking_color"]))): k.fills.append((x0, y0, x1, y1, col or "000000"))
         if line and edge != WHITE:
             for a in ((x0, y0, x1, y0), (x0, y1, x1, y1), (x0, y0, x0, y1), (x1, y0, x1, y1)): stroke(*a, lw, edge)
     for r in page.rects: box(r, r.get("fill"), r.get("stroke") and (r.get("linewidth") is None or float(r["linewidth"]) > 0 or not r.get("fill")))
@@ -303,10 +323,13 @@ def _grid(hs, vs):
 
 
 # ---------- drawings and photos ----------
-def figures(page, k, gs, chars, W, H):
+def figures(page, k, gs, chars, W, H, kinds={}):
     """Boxes to keep as pictures. Text inside such a box belongs to the picture."""
     imgs = [(max(0, m["x0"]), max(0, m["top"]), min(W, m["x1"]), min(H, m["bottom"])) for m in page.images]
-    imgs = [b for b in imgs if b[2] - b[0] > 2 and b[3] - b[1] > 2]
+    bare = lambda c: kinds.get(c["fontname"]) == "legacy" and "+" not in c["fontname"]  # an old font missing from the file: a picture would show its bare keys
+    ground = lambda over: sum(map(bare, over)) > 2 or _prose(over) > 120  # a panel with writing on it
+    held = lambda b: [c for c in chars if b[0] < (c["x0"] + c["x1"]) / 2 < b[2] and b[1] < c["_y"] - c["size"] * .3 < b[3]]
+    imgs = [b for b in imgs if b[2] - b[0] > 2 and b[3] - b[1] > 2 and not ground(held(b))]
     small = [b for b in k.odd if b[0] < W and b[1] < H and b[2] > 0 and b[3] > 0 and (b[2] - b[0]) * (b[3] - b[1]) < .8 * W * H]
     out = []
     for group, near in ((imgs, 1.5), (small, 7)):
@@ -325,12 +348,21 @@ def figures(page, k, gs, chars, W, H):
                     if q[0] < b[2] + 3 and q[2] > b[0] - 3 and q[1] < b[3] + 3 and q[3] > b[1] - 3:
                         u = (min(b[0], q[0]), min(b[1], q[1]), max(b[2], q[2]), max(b[3], q[3]))
                         if (u[2] - u[0]) * (u[3] - u[1]) < 2.2 * area + 2000 and (u[2] - u[0]) < .95 * W: b = u
-        over = [c for c in chars if b[0] < (c["x0"] + c["x1"]) / 2 < b[2] and b[1] < c["_y"] - c["size"] * .3 < b[3]]
-        cross = sum(c["x0"] < b[0] < c["x1"] or c["x0"] < b[2] < c["x1"] for c in over)
+        over = held(b); cross = sum(c["x0"] < b[0] < c["x1"] or c["x0"] < b[2] < c["x1"] for c in over)
+        if photo and ground(over) or sum(map(bare, over)) > 2: continue
         if len(over) > max(60, area / 260) or len(over) > 25 and _leaves(over, chars, b): continue  # a tint or watermark behind the text
         if any(d[0] - 2 <= b[0] and d[1] - 2 <= b[1] and d[2] + 2 >= b[2] and d[3] + 2 >= b[3] for d in done): continue
         done.append((max(0, b[0]), max(0, b[1]), min(W, b[2]), min(H, b[3])))
     return done
+
+
+def _prose(chars):
+    """How many letters stand in long unbroken lines."""
+    n = run = 0; last = None
+    for c in chars:
+        run = run + 1 if last and abs(c["_y"] - last["_y"]) < 1 and -c["size"] < c["x0"] - last["x1"] < c["size"] else 1; last = c
+        n += 25 if run == 25 else run > 25
+    return n
 
 
 def _leaves(over, chars, b):
@@ -878,16 +910,30 @@ def page_blocks(page, kinds, render=None, chars=None):
             elif not ground and not any(on(c, (m["x0"], m["top"], m["x1"], m["bottom"])) for m in page.images) and c.get("render_mode") != 2 and not k.odd: continue
         plain.append(c)
     seen = plain
+    rim = None; marks = lambda x0, y0, x1, y1: max(x1 - x0, y1 - y0) < 40 and (x1 < .06 * W or x0 > .94 * W or y1 < .06 * H or y0 > .94 * H)  # a printer's cutting marks
+    k.h = [q for q in k.h if not marks(q[0], q[2], q[1], q[2])]; k.v = [q for q in k.v if not marks(q[2], q[0], q[2], q[1])]
+    for b in k.odd:  # one round-cornered line round all the words
+        if b[2] - b[0] > .6 * W and b[3] - b[1] > .6 * H and seen and sum(b[0] < c["x0"] < b[2] and b[1] < c["_y"] < b[3] for c in seen) > .95 * len(seen): rim = (b[0], b[1], W - b[2], H - b[3], 1); k.odd = [q for q in k.odd if q != b]; break
+    if len(k.odd) > 100 and seen and sum(b[0] > .1 * W and b[2] < .9 * W and b[1] > .1 * H and b[3] < .9 * H for b in k.odd) < 3:  # little ornaments all round the page
+        l, t, r, d = (f(b[i] for b in k.odd) for i, f in enumerate((min, min, max, max))); edge = lambda x, y: x < .1 * W or x > .9 * W or y < .1 * H or y > .9 * H
+        if r - l > .8 * W and d - t > .8 * H:
+            rim = (l, t, W - r, H - d, 3); k.odd = []; k.boxes = [b for b in k.boxes if not edge(b[0], b[1])]
+            k.h = [q for q in k.h if q[1] - q[0] > 30 or not edge(q[0], q[2])]; k.v = [q for q in k.v if q[1] - q[0] > 30 or not edge(q[2], q[0])]; k.fills = [q for q in k.fills if q[2] - q[0] > 30 and q[3] - q[1] > 30]
     for b in k.boxes:
         s = b[3] - b[1]; seen.append(dict(text="☐", x0=b[0], x1=b[2], _y=b[3] - s * .24, size=s, fontname="blank", _s=(max(6, round(s)), False, False, False, None, "Segoe UI Symbol", False, False, "", False)))
-    gs, free, frame = grids(k, W, H)
-    figs = figures(page, k, gs, seen, W, H) if render else []
+    gs, free, frame = grids(k, W, H); frame = frame or rim or False
+    figs = figures(page, k, gs, seen, W, H, kinds) if render else []
     inside = lambda x, y, b: b[0] <= x <= b[2] and b[1] <= y <= b[3]
     gs = [g for g in gs if not any(b[0] - 3 <= g.x0 and g.x1 <= b[2] + 3 and b[1] - 3 <= g.y and g.bottom <= b[3] + 3 for b in figs)]
+    bare = lambda c: kinds.get(c["fontname"]) == "legacy" and "+" not in c["fontname"]
     if figs:
-        seen = [c for c in seen if not any(inside((c["x0"] + c["x1"]) / 2, c["_y"] - c["size"] * .3, b) for b in figs)]
+        seen = [c for c in seen if not any(inside((c["x0"] + c["x1"]) / 2, c["_y"] - c["size"] * .3, b) for b in figs if b[3] - b[1] > 2 * c["size"] or not bare(c))]
         free = [r for r in free if not any(b[0] - 3 <= r[0] and r[1] <= b[2] + 3 and b[1] - 3 <= r[2] <= b[3] + 3 for b in figs)]
-    pics = [Picture(d, b[0], b[2] - b[0], b[3] - b[1], b[1], b[3], floating=b[1] > .94 * H and b[3] - b[1] < .05 * H) for b in figs if (d := render(b))]
+    bars = [f[:4] for f in k.fills if 5 <= f[3] - f[1] < 30 and 80 < f[2] - f[0] < .97 * W and not any(f[0] - 2 < (c["x0"] + c["x1"]) / 2 < f[2] + 2 and f[1] - 2 < c["_y"] < f[3] + c["size"] for c in seen)
+            and not any(g.x0 - 4 < f[2] and f[0] < g.x1 + 4 and g.y - 4 < f[3] and f[1] < g.bottom + 4 and g.bottom - g.y > f[3] - f[1] + 3 for g in gs) and not any(q[:4] != f[:4] and q[0] < f[2] + 2 and f[0] < q[2] + 2 and q[1] < f[3] + 2 and f[1] < q[3] + 2 for q in k.fills)] if render else []  # a coloured bar on its own
+    gs = [g for g in gs if not any(abs(g.x0 - b[0]) + abs(g.x1 - b[2]) + abs(g.y - b[1]) + abs(g.bottom - b[3]) < 8 for b in bars)]
+    pics = [Picture(d, b[0], b[2] - b[0], b[3] - b[1], b[1], b[3], floating=True) for b in dict.fromkeys(bars[:12]) if (d := render(b))]
+    pics += [Picture(d, b[0], b[2] - b[0], b[3] - b[1], b[1], b[3], floating=b[1] > .94 * H and b[3] - b[1] < .05 * H) for b in figs if (d := render(b))]
     if sum((b[2] - b[0]) * (b[3] - b[1]) for b in figs) > .5 * W * H and len(k.odd) > 100:  # a map or a poster: its words belong to the drawing
         whole = render((0, 0, W, H))
         if whole: return [Picture(whole, 0, W, H, 0, H, floating=True)], False

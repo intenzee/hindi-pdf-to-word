@@ -1,6 +1,6 @@
 import io, pathlib, zipfile, docx, pytest
 from engine.convert import CannotConvert, convert
-from engine import ocr
+from engine import legacy, ocr
 from engine.legacy import convert as convert_letters, font_kind, looks_damaged, to_unicode
 S = pathlib.Path(__file__).parent / "samples"
 
@@ -35,7 +35,7 @@ def test_form():
 def test_table():
     r, d = _doc("table.pdf"); assert len(d.tables) == 2 and "प्रतियोगी परीक्षा-2024" in "\n".join(p.text for p in d.paragraphs)
     assert [c.text for c in d.tables[0].rows[1].cells] == ["Gen. (UR)", "GEN.", "105.73", "20-02-1999"]
-@pytest.mark.parametrize("name,code", [("scan.pdf", "scan"), ("court.pdf", "damaged"), ("isro.pdf", "old_font")])
+@pytest.mark.parametrize("name,code", [("scan.pdf", "scan"), ("court.pdf", "damaged")])
 def test_refuses_without_reader(name, code, monkeypatch):
     monkeypatch.setattr("engine.ocr.ready", lambda: False)
     with pytest.raises(CannotConvert) as e: convert((S / name).read_bytes())
@@ -48,7 +48,7 @@ def test_bad_files():
     assert e.value.code == "too_long"
 
 @pytest.mark.skipif(not ocr.ready(), reason="Tesseract or its Hindi model is missing")
-@pytest.mark.parametrize("name,has", [("court.pdf", "प्रतिवादी-रोशन सिंह को नोटिस पर अपना जवाब दाखिल करने का"), ("isro.pdf", "अंतरिक्ष"), ("odd.pdf", "चुनौती")])
+@pytest.mark.parametrize("name,has", [("court.pdf", "प्रतिवादी-रोशन सिंह को नोटिस पर अपना जवाब दाखिल करने का"), ("odd.pdf", "चुनौती")])
 def test_reads_from_picture(name, has):
     r, d = _doc(name); t = "\n".join(p.text for p in d.paragraphs) + "".join(c.text for x in d.tables for w in x.rows for c in w.cells)
     assert r.read_pages == [1] and has in t and "प्रसतवादाी" not in t
@@ -65,3 +65,18 @@ def test_signs_typed_out_of_order_or_twice():
                      ("o\"kksZsZa", "वर्षों"), ("flapkbZZ", "सिंचाई"), ("dsk", "को"), ("izzeq[k", "प्रमुख")): assert to_unicode(old) == new
     # PDF makers disagree on the curly quotes: the width of the shape tells श from ष
     assert variant({"u": .492, "\u2019": .371})["\u2019"] == "'" and variant({"u": .492, "\u2019": .229})["\u2019"] == '"'
+
+
+def test_other_old_fonts():
+    """C-DAC's two layouts and Walkman-Chanakya, checked against words an independent reader saw on real pages."""
+    def read(name, raw): m = legacy.own_codes(name, set(raw)); return legacy.to_unicode("".join(m.get(c, c) for c in raw))
+    for raw, want in (("´ÖÆüÖ¸üÖÂ™Òü ¿ÖÖÃÖ®Ö", "महाराष्ट्र शासन"), ("×®ÖÙ´ÖŸÖ", "निर्मित"), ("Ûëú¦ü", "केंद्र"), ("¾ÖÂÖÖí", "वर्षों"), ("ÃÖÖò°™ü¾ÖêµÖ¸ü", "सॉफ्टवेयर"), ("²ÖÎÉ ²ÖÖÊ", "ब्रह्म बाह्य"), ("Ûú´Öá¤ü»Ö 19/7", "कर्मीदल 19/7")):
+        assert read("ABCDEF+DVBWTTYogeshENNormal", raw) == want
+    for raw, want in (("¨É½þÉ®úÉ¹]Åõ ¶ÉÉºÉxÉ", "महाराष्ट्र शासन"), ("ËEò´ÉÉ", "किंवा"), ("|Énù\u00cc\u00b6ÉiÉ", "प्रदर्शित"), ("+ÉìMÉº]õ 21", "ऑगस्ट २१")):
+        assert read("DV-TTSurekh,Bold", raw) == want
+    assert read("Walkman-Chanakya905Bold", "Hkkjr dk lafo/ku_ jk\"Vªèot fo#¼ ¹Lora=krkº") == "भारत का संविधान; राष्ट्रध्वज विरुद्ध [स्वतंत्रता]"
+    assert legacy.own_codes("DVBWTTYogeshNormal", "Öž") is None and legacy.own_codes("Kruti Dev 010", "k") is False  # a letter nobody has checked: read the page instead
+
+
+def test_isro_sample_is_now_text():
+    r, d = _doc("isro.pdf"); assert not r.read_pages and "अंतरिक्ष" in d.element.xml

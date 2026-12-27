@@ -193,7 +193,7 @@ def _padding(b):
 def _cell_pad(b, cell, j):
     """Words that nearly touch the lines need a cell with less space inside."""
     x0 = b.x0 + sum(b.widths[:j]); x1 = x0 + sum(b.widths[j:j + cell[1]]); ls = [l for p in cell[0] if isinstance(p, Para) for l in p.lines]
-    word = max((metrics.width(w, _face(s), s.bold) * _size(s) * (1.06 if s.hindi and w.isdigit() else 1) for l in ls for g in l.segs for s in g.spans for w in s.text.split()), default=0)
+    word = max((metrics.width(w, _face(s), s.bold) * _size(s) * (1.14 if s.hindi and re.search("[0-9]", w) else 1) for l in ls for g in l.segs for s in g.spans for w in s.text.split()), default=0)
     return b.pad if not ls else max(0, min(b.pad, (x1 - x0 - 1.03 * word) / 2 - 1.2)) if not b.borders else max(0, min([b.pad, (x1 - x0 - 1.03 * word) / 2 - 1.2] + [min(l.x0 - x0, x1 - l.x1) - .8 for l in ls]))
 
 
@@ -271,7 +271,7 @@ def _table(b, out, left):
             h = sum(b.tall[i:i + rs]); va = _stand(bs, h, b.y + sum(b.heights[:i]) + i * .5 if b.heights else None, sum(b.heights[i:i + rs]) if b.heights else 0) if not more.get("turn") else "center"
             if va != "top" and bs: bs[0].before = 0
             pad = _cell_pad(b, cell, j); a = xs[j] + pad; parts = _emit(bs, out, *((bs[0].base, bs[0].edge) if more.get("turn") and bs else (a, xs[j + cs] - pad)), True) or [_thin()]
-            mar = f'<w:tcMar><w:left w:w="{tw(pad)}" w:type="dxa"/><w:right w:w="{tw(pad)}" w:type="dxa"/></w:tcMar>' if pad < b.pad - .3 else ""
+            mar = f'<w:tcMar><w:left w:w="{tw(pad)}" w:type="dxa"/><w:right w:w="{tw(pad)}" w:type="dxa"/></w:tcMar>' if pad < b.pad - .05 else ""
             if isinstance(parts[-1], str): parts.append(_thin())
             cells.append(f'<w:tc><w:tcPr><w:tcW w:w="{tw(w)}" w:type="dxa"/>' + (f'<w:gridSpan w:val="{cs}"/>' if cs > 1 else "") + ('<w:vMerge w:val="restart"/>' if rs > 1 else "") + tcb + shd + mar + (f'<w:textDirection w:val="{more["turn"]}"/>' if more.get("turn") else "") + (f'<w:vAlign w:val="{va}"/>' if va != "top" else "") + f"</w:tcPr>{_join(parts)}</w:tc>")
             if rs > 1: over[j] = [rs - 1, cs, tcb, shd]
