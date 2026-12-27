@@ -187,14 +187,14 @@ def font_kind(name: str, sample: str, sure=False) -> str:
 _COMMON = set("के का की में है को से और ने पर यह कि एक नहीं हैं भी या एवं तथा इस द्वारा लिए किया गया जो तो ही कर हो था थी थे वह गई साथ अपने".split())
 
 
-def looks_damaged(text: str) -> bool:
+def looks_damaged(text: str, least=40) -> bool:
     """Unicode Hindi whose hidden text is scrambled: signs doubled up or with no letter to sit on."""
     n = len(re.findall("[\u0904-\u0939]", text))
     bad = len(re.findall("[\u093e-\u094c]{2,}|(?:^|[\\s(\\-.])[\u093e-\u094d]|\u094d[\u093e-\u094c]|[\u0901-\u0903][\u093e-\u094c]", text))
     bad += text.count("(cid:")
     words = re.findall("[\u0900-\u0963]+", text)
     known = sum(w in _COMMON for w in words)
-    return n > 40 and (bad / n > .012 or len(words) > 60 and known / len(words) < .1)
+    return n > least and (bad / n > .012 or len(words) > 60 and known / len(words) < .1)
 
 
 def doubtful(text: str) -> bool:

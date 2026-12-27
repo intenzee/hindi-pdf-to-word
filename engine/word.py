@@ -263,7 +263,7 @@ def _table(b, out, left):
     over = {}  # column -> rows still covered by a tall cell above
     xs = [b.x0]
     for w in b.w: xs.append(xs[-1] + w)
-    head = len(b.rows) > 5 and b.borders and all(c is None or all(isinstance(p, Para) and all(s.bold for s in _spans(p)) for p in c[0]) for c in b.rows[0]) and all(c is None or c[2] == 1 for c in b.rows[0])
+    head = len(b.rows) > 5 and b.borders and all(c is None or all(isinstance(p, Para) and all(s.bold for s in _spans(p)) for p in c[0]) for c in b.rows[0]) and all(c is None or c[2] == 1 for c in b.rows[0]) and max(b.tall[0], b.heights[0] if b.heights else 0) < 120  # a tall one would fill every page again
     for i, row in enumerate(b.rows):
         cells, j = [], 0
         while j < len(b.w):
@@ -362,6 +362,7 @@ def _sides(g):
                 else: xs.append((min(l.x0 for l in b.lines), max(l.x1 for l in b.lines)))
             elif isinstance(b, Table) and b.x0 + sum(b.widths) < g["width"] - 5: xs.append((b.x0, b.x1))
             elif isinstance(b, Columns): xs.append((b.xs[0][0], b.xs[-1][1]))
+            elif isinstance(b, Picture) and not b.floating and b.w > .4 * g["width"]: xs.append((b.x0, b.x1))
     add(g["blocks"])
     if not xs: return g["left"], g["right"]
     return max(8, min(a for a, _ in xs)), min(g["width"] - 8, max(b for _, b in xs))

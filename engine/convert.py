@@ -36,7 +36,7 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             big = any((m["x1"] - m["x0"]) * (m["bottom"] - m["top"]) > .6 * page.width * page.height for m in page.images)
             if len(used) < 15 and page.images or big and len(used) < 40: scans.append(i + 1)
             elif sum(kinds[c["fontname"]] == "old_other" for c in used) > .2 * max(1, len(used)): old.append(i + 1)
-            elif legacy.looks_damaged(text): hurt.append(i + 1)
+            elif legacy.looks_damaged(text, 40 if any(kinds[c["fontname"]] == "legacy" for c in used) else 12): hurt.append(i + 1)
             elif big and not any(kinds[c["fontname"]] == "legacy" for c in used) and not legacy.reads_well(text): scans.append(i + 1)  # a scan with junk text hidden behind it
             elif legacy.doubtful(text) and not any(kinds[c["fontname"]] == "legacy" for c in used): odd.append((i + 1, text))
             fixed += any(kinds[c["fontname"]] == "legacy" for c in used)
@@ -51,6 +51,9 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             big = lambda p: any((m["x1"] - m["x0"]) * (m["bottom"] - m["top"]) > .6 * pdf.pages[p - 1].width * pdf.pages[p - 1].height for m in pdf.pages[p - 1].images)
             mended = glyphs.mend({p: pdf.pages[p - 1] for p in hurt if not big(p)}, {p: words for p, words, sure in got if sure >= 55}, lambda places: glyphs.second_look(places, dict((p, (im, k)) for p, im, k in shots).get, ocr.read))  # typed pages: only the letters are wrong
             if mended: hurt = [p for p in hurt if p not in mended]; got = [g for g in got if g[0] not in mended]; kinds = layout.fonts_of(pdf.pages)
+            typed = lambda p: [c for c in pdf.pages[p - 1].chars if c["text"].strip()]
+            low = {p for p, words, sure in got if p in hurt and not big(p) and sum(any(w["x0"] - 2 < c["x0"] < w["x1"] + 2 and w["top"] - 4 < (c["top"] + c["bottom"]) / 2 < w["bottom"] + 4 for w in words) for c in typed(p)) < .6 * len(typed(p))}  # the reader missed much of the page: a misspelt line beats a lost one
+            hurt = [p for p in hurt if p not in low]; got = [g for g in got if g[0] not in low]
             for p, words, sure in got:
                 if sum(c["text"] != " " for c in words) >= 8 and sure >= 55:
                     if p in hurt + old: layout.baselines(pdf.pages[p - 1]); ocr.borrow_style(words, pdf.pages[p - 1].chars)

@@ -16,6 +16,7 @@ _CLUSTER = re.compile(f"(?:{_C}\u094d)*{_C}\u094d?[\u093a-\u094c\u0900-\u0903\u0
 _HINDI = re.compile("[\u0900-\u097f]")
 _BLANK = " \t\n\r\xa0\xad\u200b\u200c\u200d"
 DEBUG = 0
+_figure = lambda t: "".join(str(int(x)) for x in t or "" if x.isdigit()) or None  # १ and 1 are the same figure
 _DEVA = dict(zip("0123456789", "०१२३४५६७८९"))
 _MIXED = re.compile("[\u0900-\u0963][A-Za-z]|[A-Za-z][\u0900-\u0963]")  # half Hindi, half English: the reader slipped
 _ODD = re.compile(f"^\u094d{_C}.|{I}.|[\u0915-\u0939\u093e-\u094c\u0900-\u0903]{_C}")  # no one shape holds the end of a letter and the start of the next
@@ -167,7 +168,12 @@ class _Shapes:
         s.deva = {f for f, n in draws.items() if n > 1}
 
     def says(s, g):
-        """-> (its letters, are we sure)"""
+        """-> (its letters, are we sure). A figure is never changed quietly: whatever differs from the file's own figure is marked."""
+        t, sure = s._says(g); c, v = s.claim.get(g), s.votes.get(g) or Counter(); mine, told = _figure(t), _figure(c)
+        if sure and mine != told: n = v[t]; sure = n >= 5 and n > .8 * sum(v.values()) and (told is None and c is None or mine is None)
+        return t, sure
+
+    def _says(s, g):
         v = s.votes.get(g); c = s.claim.get(g)
         kin = s.kin.get((s.home[g[0]], g[1])); plain = c is not None and not (kin and _HINDI.search(kin.replace(I, "ि"))) and g not in s.flat and not _HINDI.search(c.replace(I, "ि"))
         if c and re.search("[ळऱ।॥]", c): return c, True  # letters and stops the picture reader does not know, or takes for a stroke
@@ -250,7 +256,7 @@ def mend(pages, read, look=None, old=()):
             says = [s.says(_key(c)) for c in w]; r = match[p].get(i); ok = all(b for _, b in says); sure += ok
             if r and not ok and not (re.search("[A-Za-z]", r["text"]) and any(b and _HINDI.search(t) for t, b in says)):  # shapes we do not know well take their letters from this very word
                 fit = max((f for t in _spelled(_clean(r["text"]), s.old) if (f := s.fit([_key(c) for c in w], t))), default=None)
-                if fit: says = [a if a[1] else (b, True) for a, b in zip(says, fit[1])]
+                if fit: says = [a if a[1] else (b, _figure(b) == _figure(s.claim.get(_key(c)))) for a, b, c in zip(says, fit[1], w)]
             t, ix = settle("".join(a for a, _ in says), [n for n, (a, _) in enumerate(says) for _ in a]); doubt = not all(b for _, b in says) or not ok and r.get("_unsure", False)
             if r and _HINDI.search(r["text"]) and ok: tried += 1; same += t == _clean(r["text"]) or len(set(t) & set(r["text"])) > .7 * len(set(t) | set(r["text"]))
             if t.endswith(":") and _VISARGA.search(t[:-1]): t = t[:-1] + "ः"

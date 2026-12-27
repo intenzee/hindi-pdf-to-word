@@ -385,7 +385,9 @@ def figures(page, k, gs, chars, W, H, kinds={}):
     small = [b for b in k.odd if b[0] < W and b[1] < H and b[2] > 0 and b[3] > 0 and (b[2] - b[0]) * (b[3] - b[1]) < .8 * W * H]
     out = []
     for group, near in ((imgs, 1.5), (small, 7)):
-        for b, n in _clumps(group, near, W, H):
+        heaps = _clumps(group, near, W, H)
+        if group is imgs and any(ground(held(b)) or len(held(b)) > 60 for b, _ in heaps): heaps = _clumps([b for b in imgs if not held(b)], near, W, H) + [(b, 1) for b in imgs if held(b)]  # photos that touch a tint with writing on it
+        for b, n in heaps:
             w, h = b[2] - b[0], b[3] - b[1]
             if w < 12 or h < (5 if group is imgs else 9) or w * h < (60 if group is imgs else 200): continue
             if group is small and (n < 3 or min(w, h) < 14): continue
@@ -707,7 +709,9 @@ def _shape(ls, left, right, usual, ctx, depth=0):
     if len(ls) == 1:
         if len(a.segs) == 1 and L > (2 if depth else size * 1.2) and abs(L - R) < max(tight, .03 * width): p.align = "center"
         elif len(a.segs) == 1 and R < tight and L > (.12 if depth else .3) * width and L > R + 6: p.align = "right"; p.right = R if depth and R > 1 else 0
-        else: p.left = L
+        else:
+            p.left = L; ch = a.segs[0].chars
+            if len(a.segs) == 1 and len(ch) > 3 and _BULLET.match(ch[0]["text"]) and (go := next((c for c in ch[1:4] if not c["text"].isspace()), None)) and go["x0"] - ch[0]["x1"] > .45 * size: p.left, p.first = go["x0"] - left, a.x0 - go["x0"]; _hang(a, go["x0"])
     elif all(abs((l.x0 - left) - (right - l.x1)) < size for l in ls) and any(l.x0 - left > size for l in ls) and max(l.x0 for l in ls) - min(l.x0 for l in ls) > 3: p.align = "center"
     else:
         p.left = min(l.x0 for l in ls[1:]) - left; p.first = a.x0 - left - p.left
@@ -718,7 +722,9 @@ def _shape(ls, left, right, usual, ctx, depth=0):
     if p.align == "left" and p.first < -2 and len(a.segs) == 1 or p.align == "justify" and p.first < -2: _hang(a, ls[1].x0)
     p.tabs = [s.x0 - left for l in ls[:1] for s in l.segs[1:]]
     for f in ctx.fills:  # a coloured bar behind the words
-        if f[0] - 3 <= a.x0 and f[2] + 3 >= a.x1 and f[1] < a.y - a.size * .2 < f[3] and f[4] != WHITE and f[3] - f[1] < 60 + (z.y - a.y): p.shade = f[4]
+        if f[0] - 3 <= a.x0 and f[2] + 3 >= a.x1 and f[1] < a.y - a.size * .2 < f[3] and f[4] != WHITE and f[3] - f[1] < max(60, 6 * a.size) + (z.y - a.y):
+            p.shade = f[4]
+            if len(ls) == 1 and p.align == "left" and right - f[2] > 20 and f[2] - a.x1 > .06 * (a.x1 - a.x0): p.right = right - f[2]  # a small tag, not a band across the page
     return p
 
 
@@ -929,7 +935,7 @@ def arrange(segs, objs, box, ctx, depth=0, sides=None):
     left, right = sides or ((box[0] + 3, box[2] - 3) if depth == 1 else (min(s.x0 for s in segs), max(s.x1 for s in segs)))
     if not sides and depth != 1:
         ends = sorted(s.x1 for s in segs); full = len(ends) > 5 and right - left > .55 * (box[2] - box[0])
-        if full: right = next((r for r in reversed(ends) if sum(abs(r - q) < 4 for q in ends) >= max(3, .2 * len(ends))), right)
+        if full: right = next((r for r in reversed(ends) if sum(abs(r - q) < 4 for q in ends) >= max(3, .2 * len(ends)) and sum(q > r + 4 for q in ends) <= max(2, .1 * len(ends))), right)
         near = 12 if full else 9999; tb = [o for o in objs if isinstance(o, Table)]; left, right = min([left] + [o.x0 for o in tb if o.x0 > left - near]), max([right] + [o.x1 for o in tb if o.x1 < right + near])
         if not full and right - left < .6 * (box[2] - box[0]):  # a page with a few words: give them the usual margins
             m = min(left, box[2] - right, 72); left, right = m, box[2] - m
