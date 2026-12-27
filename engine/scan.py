@@ -174,9 +174,10 @@ def _tables(hs, vs, shape, k):
                 if len(same) > .6 * len(h) and all(abs(b[0] - spot) > 9 * k for b in v): v.append((int(spot), int(min(q[1] for q in same)), 3, int(max(q[1] for q in same) - min(q[1] for q in same))))
         if len(h) > 1 and len(v) > 2:  # walls that run on past the last rule: the table goes on to the next page
             low, high = max(q[1] for q in h), min(q[1] for q in h); ends = [b[1] + b[3] for b in v if b[1] + b[3] > low + 18 * k]; tops = [b[1] for b in v if b[1] < high - 18 * k]; L, R = min(b[0] for b in v), max(b[0] for b in v)
-            if len(ends) > 1: h.append((L, int(st.median(ends)), R - L, 3))
-            if len(tops) > 1: h.append((L, int(st.median(tops)), R - L, 3))
-        h = [q for q in h if not (min((abs(b[0] - q[0]) for b in v), default=0) > 2.5 * k and min((abs(b[0] - q[0] - q[2]) for b in v), default=0) > 2.5 * k)]  # an underline stops short of the walls
+            if len(ends) > max(1, .6 * len(v)): h.append((L, int(st.median(ends)), R - L, 3))
+            if len(tops) > max(1, .6 * len(v)): h.append((L, int(st.median(tops)), R - L, 3))
+        near = lambda q, x: any(abs(b[0] - x) <= 2.5 * k and b[1] - 6 * k <= q[1] <= b[1] + b[3] + 6 * k for b in v)
+        h = [q for q in h if not v or near(q, q[0]) or near(q, q[0] + q[2]) or q[2] > .8 * W]  # an underline stops short of the walls
         if len(h) < 2 or len(v) < 2 or W < 60 * k or H < 14 * k: continue
         def axis(q, gap=5):
             o = []
@@ -194,7 +195,8 @@ def _tables(hs, vs, shape, k):
                 while d < len(ys) - 1 and not floor(ys[d], xs[j], xs[e]): d += 1
                 used |= {(r, c) for r in range(i, d) for c in range(j, e)}; cells.append(tuple(q / k for q in (xs[j], ys[i], xs[e], ys[d])))
         if len(cells) > 1: out.append(SimpleNamespace(cells=cells, bbox=tuple(q / k for q in (xs[0], ys[0], xs[-1], ys[-1]))))
-    return out
+    both = lambda p, q: max(0, min(p[2], q[2]) - max(p[0], q[0])) * max(0, min(p[3], q[3]) - max(p[1], q[1]))
+    return [t for t in out if not any(len(o.cells) > len(t.cells) and both(t.bbox, o.bbox) > .3 * (t.bbox[2] - t.bbox[0]) * (t.bbox[3] - t.bbox[1]) for o in out)]
 
 
 def edge(ends):
@@ -464,6 +466,16 @@ def _fit(bs, H, right):
                 for q in c[0]: q.y = at + .8 * q.pitch; at += q.pitch * len(q.lines)
 
 
+def _scrawl(ws, tall):
+    """Lines that were read but make no sense: handwriting, smudged stamps. They stay as pictures"""
+    rows = {}
+    for w in ws:
+        if w[6][0] not in ("cell", "dash", "dots"): rows.setdefault(w[6], []).append(w)
+    for r in rows.values():
+        n = sum(len(w[0]) for w in r); true = sum(len(w[0]) for w in r if w[5] > 85 or w[5] > 50 and len(w[0]) > 2 and _known(w[0]) or re.search(r"\d{2}", w[0]) and w[5] > 60) / n; sure = sum(w[5] * len(w[0]) for w in r) / n; high = max(w[4] for w in r)
+        if n > 3 and (true < .3 and sure < 55 or high > 1.6 * tall and true < .5 and sure < 75): yield r
+
+
 def read(image, k):
     """image: PIL picture at k pixels per point -> (blocks, words, confidence)"""
     a = _clean(image, k); text, bands, photos = _panels(a, k); ink = text < 150
@@ -508,6 +520,9 @@ def read(image, k):
     _strike(left, ws, k); lost = sum(n for *_, n in _comps(left) if n > 1.5 * k * k)
     if lost > .04 * ink.sum():  # the first look skipped some print: read just what is left
         more = _sane(ocr.words(np.where(_grow(left, 3), text, 255).astype(np.uint8), k, 11), tall, 60); ws += [(*w[:6], ("more", *w[6])) for w in more]; _strike(left, more, k)
+    for r in list(_scrawl(ws, tall)):
+        ws = [w for w in ws if w not in r]
+        for w in r: box = slice(max(0, int(w[2] * k)), int((w[2] + w[4]) * k)), slice(max(0, int(w[1] * k)), int((w[1] + w[3]) * k)); left[box] |= ink[box] & ~drawn[box]
     for x, y, w, h, _ in _comps(_grow(left, 7 * k)):  # what nobody could read: photos, emblems, black signatures
         if min(w, h) > 20 * k and left[y:y + h, x:x + w].sum() > 20 * k * k: marks.append((x + 3 * k, y + 3 * k, x + w - 3 * k, y + h - 3 * k))
     art = [m for m in marks if min(m[2] - m[0], m[3] - m[1]) > 24 * k]; inside = lambda w, m: m[0] < (w[1] + w[3] / 2) * k < m[2] and m[1] < (w[2] + w[4] / 2) * k < m[3]
