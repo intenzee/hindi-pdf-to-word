@@ -4,6 +4,9 @@ out
 models
 tests
 tools
+docs
+.github
 **/__pycache__
 *.db
-.env
+.env*
+.vercel

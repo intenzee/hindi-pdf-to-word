@@ -12,12 +12,12 @@
     const send = async f => {
       if (!f || running) return;
       running = true; notes.replaceChildren(); save.hidden = again.hidden = true; if (link) URL.revokeObjectURL(link);
-      if (f.size > 40e6) { running = false; return fail('too_big'); }
+      if (f.size > pdf.dataset.mb * 1048576) { running = false; return fail('too_big', { mb: pdf.dataset.mb }); }
       show(say(W.working, { f: f.name })); work.hidden = false; const slow = setTimeout(() => { msg.textContent = W.slow; }, 6000);
       try {
         const body = new FormData(); body.append('file', f);
         const r = await fetch('/api/convert', { method: 'POST', body });
-        if (!r.ok) { const e = await r.json().catch(() => ({ code: r.status === 413 ? 'too_big' : 'failed' })); fail(e.code, e); if (e.code === 'limit') count(0); return; }
+        if (!r.ok) { const e = await r.json().catch(() => ({ code: r.status === 413 ? 'too_big' : 'failed' })); fail(e.code, { mb: pdf.dataset.mb, ...e }); if (e.code === 'limit') count(0); return; }
         const i = JSON.parse(r.headers.get('X-Report')); link = URL.createObjectURL(await r.blob());
         clearTimeout(slow); work.hidden = true; show(W.done);
         const add = t => { const li = document.createElement('li'); li.textContent = t; notes.append(li); };

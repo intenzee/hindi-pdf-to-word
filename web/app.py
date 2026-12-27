@@ -1,6 +1,6 @@
 import asyncio, json, os, pathlib, re, secrets, struct, sys, urllib.parse
 from fastapi import FastAPI, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.formparsers import MultiPartParser
@@ -46,7 +46,9 @@ def visitor(req):
     v = req.cookies.get("vid", ""); return v if re.fullmatch(r"[0-9a-f]{32}", v) else ""
 
 
-def remember(resp, vid): resp.set_cookie("vid", vid, max_age=86400 * 365, httponly=True, samesite="lax", secure=LIVE)
+def remember(resp, vid, note=None):
+    for k, v, age in (("vid", vid, 86400 * 365), ("used", note, 86400)):
+        if v: resp.set_cookie(k, v, max_age=age, httponly=True, samesite="lax", secure=LIVE)
 
 
 def url(slug, lang): return SITE + ("/hi" if lang == "hi" else "") + ("/" + slug if slug else "/" if lang == "en" else "")
@@ -80,7 +82,7 @@ def sitemap():
 
 
 @app.get("/api/left")
-def left(req: Request): return {"left": quota.left(visitor(req) or "new", ip_of(req)), "free": FREE}
+def left(req: Request): return {"left": quota.left(visitor(req) or "new", ip_of(req), req.cookies.get("used")), "free": FREE}
 
 
 @app.post("/api/text")
@@ -107,14 +109,14 @@ async def convert(req: Request, file: UploadFile):
     global waiting
     site = req.headers.get("sec-fetch-site")
     if site and site not in ("same-origin", "none"): return JSONResponse({"code": "failed"}, 403)
-    vid, ip = visitor(req) or secrets.token_hex(16), ip_of(req)
+    vid, ip = visitor(req) or secrets.token_hex(16), ip_of(req); used = req.cookies.get("used")
     def no(code, status, **x): r = JSONResponse({"code": code, **x}, status); remember(r, vid); return r
     data = await file.read(MAX_MB * 1024 * 1024 + 1)
     if len(data) > MAX_MB * 1024 * 1024: return no("too_big", 413)
     if b"%PDF" not in data[:1024]: return no("not_pdf", 415)
     if waiting >= 12: return no("busy", 503)
     # a browser without our cookie yet is counted against its network, so clearing cookies is not endless
-    ticket = quota.take(vid, ip)
+    ticket = quota.take(vid, ip, used)
     if not ticket: return no("limit", 429)
     done = False; waiting += 1
     try:
@@ -125,10 +127,10 @@ async def convert(req: Request, file: UploadFile):
         if not done: quota.give_back(ticket)
     if not done: return no(info["code"], 422, pages=info.get("pages"), limit=MAX_PAGES)
     base = re.sub(r"\.pdf$", "", pathlib.PurePath(file.filename or "document.pdf").name, flags=re.I)[:80] or "document"
-    r = Response(doc, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    r = StreamingResponse((doc[i:i + 65536] for i in range(0, len(doc), 65536)), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")  # in pieces: some hosts cap the size of an answer sent whole
     r.headers["Content-Disposition"] = "attachment; filename=\"converted.docx\"; filename*=UTF-8''" + urllib.parse.quote(base + ".docx")
     r.headers["X-Report"] = json.dumps({"pages": info["pages"], "fixed": info["fixed"], "read": info["read"], "warnings": info["warnings"], "left": quota.left(vid, ip)})
-    remember(r, vid); return r
+    remember(r, vid, quota.note(vid)); return r
 
 
 @app.api_route("/{path:path}", methods=["GET", "HEAD"], response_class=HTMLResponse)

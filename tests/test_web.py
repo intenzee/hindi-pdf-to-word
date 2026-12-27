@@ -38,6 +38,14 @@ def test_network_cap(web, monkeypatch):
     monkeypatch.setattr(Q, "PER_NET", 2)
     for ok in (200, 200, 429): web.cookies.clear(); assert send(web, "form.pdf").status_code == ok
 
+def test_count_follows_the_browser_to_another_copy():
+    a, b = Quota(":memory:", "same key"), Quota(":memory:", "same key")
+    a.take("v", "1.1.1.1"); a.take("v", "1.1.1.1"); note = a.note("v")
+    assert b.left("v", "2.2.2.2") == 3 and b.left("v", "2.2.2.2", note) == 1 and b.left("other", "2.2.2.2", note) == 3
+    assert b.left("v", "2.2.2.2", "0" + note[1:]) == 3 and b.left("v", "2.2.2.2", "junk") == 3  # a changed note counts for nothing
+    assert b.take("v", "2.2.2.2", note) and not b.take("v", "2.2.2.2", note)
+
+
 def test_text(web):
     assert web.post("/api/text", content=json.dumps({"text": "ea=ky;\nvr%"})).json()["text"] == "मंत्रालय\nअतः"
     assert web.post("/api/text", content="[]").status_code == 400
