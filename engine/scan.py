@@ -341,6 +341,7 @@ def _serials(segs):
         t = form(m)
         if 0 < i < len(roman) - 1 and at[i - 1] and at[i + 1] == at[i - 1] + 2 and at[i] != at[i - 1] + 1: t = f"({word(at[i - 1] + 1)})"; at[i] = at[i - 1] + 1
         s.spans[0].text = t + s.spans[0].text[m.end():]
+        if i and at[i] and at[i - 1] and at[i] == at[i - 1]: s.spans[0].unsure = True  # (ii) twice: one of them is (iii)
 
 
 def _tidy(ws):
