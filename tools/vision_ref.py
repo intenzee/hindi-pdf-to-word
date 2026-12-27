@@ -21,7 +21,9 @@ def read(png, W, H):
 if __name__ == "__main__":
     out = pathlib.Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
     for a in sys.argv[2:]:
-        f, _, name = a.partition("="); d = pdfium.PdfDocument(f); pages = []
+        f, _, name = a.partition("=")
+        if (out / f"{name or pathlib.Path(f).stem}.json").exists(): continue  # done before; delete it to read again
+        d = pdfium.PdfDocument(f); pages = []
         for p in d:
             with objc.autorelease_pool():
                 W, H = p.get_size(); b = io.BytesIO(); p.render(scale=min(300 / 72, 4000 / max(W, H))).to_pil().convert("RGB").save(b, "PNG", compress_level=1)

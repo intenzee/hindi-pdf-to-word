@@ -1,5 +1,6 @@
 """How good does the Word file look and read, 0-100? Run from any clone: it uses the `engine` in the current folder.
-  python tools/score.py --set dev|held | FILE.pdf ... [--docx FILE.docx] [--json out.json] [--sheet out.png] [--keep DIR]
+  python tools/score.py --set dev [--quick] [--type T] | --set old | FILE.pdf ... [--docx FILE.docx] [--json out.json] [--sheet out.png] [--keep DIR]
+--set held is the final exam: totals only, no file names, no pictures. Never tune on it.
 Reads both the original and the rendered Word file with Apple Vision, so both sides are judged by the same eye."""
 import argparse, collections as C, csv, difflib, hashlib, io, json, multiprocessing as mp, os, pathlib, re, shutil, statistics as S, subprocess, sys, tempfile, time, unicodedata as ud, zipfile
 import numpy as np, pypdfium2 as pdfium
@@ -205,23 +206,30 @@ def score_file(job):
     return r
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("files", nargs="*"); ap.add_argument("--set", choices=["dev", "held"]); ap.add_argument("--docx", help="score this Word file instead of running the engine (one PDF)")
-    ap.add_argument("--json"); ap.add_argument("--sheet"); ap.add_argument("--keep", help="folder for the docx and rendered pdf"); ap.add_argument("--workers", type=int, default=1, help="1 or 2"); ap.add_argument("--type"); o = ap.parse_args(); kind = {}
+    ap = argparse.ArgumentParser(); ap.add_argument("files", nargs="*"); ap.add_argument("--set", choices=["dev", "held", "old"], help="dev, held (final check only), old (the 44 pages used before)"); ap.add_argument("--quick", action="store_true", help="a fixed varied sample of dev, up to 4 files of each type"); ap.add_argument("--docx", help="score this Word file instead of running the engine (one PDF)")
+    ap.add_argument("--json"); ap.add_argument("--sheet"); ap.add_argument("--keep", help="folder for the docx and rendered pdf"); ap.add_argument("--workers", type=int, default=1, help="1 or 2"); ap.add_argument("--type", help="one type or tag of corpus/index.csv, e.g. krutidev, table, marathi"); o = ap.parse_args(); kind = {}
     files = [str(pathlib.Path(f).expanduser().resolve()) for f in o.files]
-    if o.set:
-        idx = T / "corpus/index.csv"
-        if idx.exists(): rows = [r for r in csv.DictReader(open(idx)) if r["split"] == o.set and (not o.type or r["type"] == o.type)]; files += [str(T / f"corpus/{o.set}/{r['id']}.pdf") for r in rows]; kind = {r["id"]: r["type"] for r in rows}
-        elif o.set == "dev": files += sorted(map(str, (T / "pages").glob("*.pdf")))
-        else: sys.exit("no held-out set yet")
+    held = o.set == "held"
+    if o.set == "old": files += sorted(map(str, (T / "pages").glob("*.pdf")))
+    elif o.set:
+        if held and (o.sheet or o.keep or o.type): sys.exit("held files are not to be looked at: --sheet, --keep and --type are off for them")
+        rows = [r for r in csv.DictReader(open(T / "corpus/index.csv")) if r["split"] == o.set and (not o.type or o.type in [r["type"], *r["tags"].split()])]
+        if o.quick:
+            n = C.Counter(); some = []
+            for r in sorted(rows, key=lambda r: hashlib.sha1(r["id"].encode()).hexdigest()):
+                if n[r["type"]] < (2 if r["type"] == "newspaper" else 4): n[r["type"]] += 1; some.append(r)
+            rows = some
+        files += [str(T / f"corpus/{o.set}/{r['id']}.pdf") for r in rows]; kind = {r["id"]: r["type"] for r in rows}
     if o.docx and len(files) != 1: sys.exit("--docx needs exactly one PDF")
     res, sheets = [], []
     with mp.get_context("spawn").Pool(min(2, max(1, o.workers)), maxtasksperchild=8) as pool:
         for r in pool.imap_unordered(score_file, [(f, o.docx, o.keep) for f in files]):
             im = r.pop("_sheet", None); r["type"] = kind.get(r["id"], ""); res.append(r)
             if im and o.sheet: im.thumbnail((900, 560)); sheets.append((r["score"], im))
-            print(f"{r['id'][:28]:28} {r['score']:5.1f} ", "refused: " + r["refused"] if r.get("refused") else r.get("error") or " ".join(f"{k[:3] if k[:3] != 'num' else 'n' + k[4:7]}={r.get(k)}" for k in WEIGHT) + f" pages={r['page_count']} {r['seconds']}s", flush=True)
+            if held: print(".", end="", flush=True)
+            else: print(f"{r['id'][:28]:28} {r['score']:5.1f} ", "refused: " + r["refused"] if r.get("refused") else r.get("error") or " ".join(f"{k[:3] if k[:3] != 'num' else 'n' + k[4:7]}={r.get(k)}" for k in WEIGHT) + f" pages={r['page_count']} {r['seconds']}s", flush=True)
             if o.json: pathlib.Path(o.json).write_text(json.dumps(sorted(res, key=lambda r: r["score"]), ensure_ascii=False, indent=1))
-    v = [r["score"] for r in res]; print(f"files {len(v)}  mean {S.mean(v):.1f}  median {S.median(v):.1f}  under 40: {sum(x < 40 for x in v)}  refused {sum('refused' in r for r in res)}  errors {sum('error' in r for r in res)}" if v else "nothing to score")
+    v = [r["score"] for r in res]; print(f"\nfiles {len(v)}  mean {S.mean(v):.1f}  median {S.median(v):.1f}  under 40: {sum(x < 40 for x in v)}  refused {sum('refused' in r for r in res)}  errors {sum('error' in r for r in res)}" if v else "nothing to score")
     for k in sorted(set(kind.values())): q = [r["score"] for r in res if r["type"] == k]; q and print(f"  {k:22} n={len(q):3} mean {S.mean(q):5.1f} median {S.median(q):5.1f}")
     if sheets:
         sheets.sort(key=lambda s: s[0]); cols = 2; rows = [sheets[i:i + cols] for i in range(0, len(sheets), cols)]; big = Image.new("RGB", (900 * cols, sum(max(i.height for _, i in r) + 6 for r in rows)), "white"); y = 0

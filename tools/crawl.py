@@ -51,7 +51,7 @@ def allowed(u):
             rp.modified(); robots[h] = rp
     if h in refused: raise Refused(refused[h])
     return robots[h].can_fetch("*", u)
-def get(u, cap=9_000_000):
+def get(u, cap=20_000_000):
     u = clean(u)
     for _ in range(6):
         if not allowed(u): return b"", u
