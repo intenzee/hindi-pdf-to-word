@@ -14,7 +14,7 @@ jobs:
           python -c "
           from pypdf import PdfReader, PdfWriter
           w = PdfWriter()
-          for _ in range(6): w.add_page(PdfReader('tests/scan_strips.pdf').pages[0])
+          for _ in range(6): w.add_page(PdfReader('tests/samples/scan_strips.pdf').pages[0])
           w.write('long.pdf')"
           ls -la long.pdf; bad=0
           for i in 1 2 3 4; do
