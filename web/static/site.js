@@ -2,6 +2,12 @@
   const W = JSON.parse(document.getElementById('words').textContent), $ = (s, r = document) => r.querySelector(s);
   const say = (t, o = {}) => t.replace(/\{(\w+)\}/g, (_, k) => o[k] ?? '');
   const pdf = $('#pdf'), text = $('#text');
+  const totals = () => fetch('/api/visit', { method: 'POST', body: '{}' }).then(r => r.json()).then(t => {
+    if (!(t.visitors > 0)) return;
+    for (const k of ['visitors', 'documents']) $('#' + k).textContent = t[k].toLocaleString('en-IN');
+    $('.tally').hidden = false;
+  }).catch(() => {});
+  totals();
   if (pdf) {
     const drop = $('.drop', pdf), input = $('#file'), state = $('.state', pdf), msg = $('.msg', pdf), work = $('.work', pdf), notes = $('.notes', pdf), save = $('.save', pdf), again = $('.again', pdf), left = $('#left'), rules = left.textContent;
     let link, running = false;
@@ -35,7 +41,7 @@
         const add = t => { const li = document.createElement('li'); li.textContent = t; notes.append(li); };
         if (i.fixed) add(say(W.fixed, { n: i.fixed, p: i.pages })); if (i.read.length) add(say(W.read, { l: i.read.join(', ') })); if (i.mended.length) add(say(W.mended, { l: i.mended.join(', ') })); if (!i.fixed && !i.read.length && !i.mended.length) add(W.plain);
         const kept = i.warnings.flatMap(w => w.pages).sort((a, b) => a - b); if (kept.length) add(say(W.kept, { l: kept.join(', ') }));
-        save.href = link; save.download = f.name.replace(/\.pdf$/i, '') + '.docx'; save.textContent = W.save; save.hidden = again.hidden = false; save.focus(); count(i.left);
+        save.href = link; save.download = f.name.replace(/\.pdf$/i, '') + '.docx'; save.textContent = W.save; save.hidden = again.hidden = false; save.focus(); count(i.left); totals();
       } catch { fail('network'); } finally { running = false; clearTimeout(slow); }
     };
     input.addEventListener('change', () => send(input.files[0])); again.addEventListener('click', reset); pdf.addEventListener('submit', e => e.preventDefault());

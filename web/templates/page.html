@@ -27,6 +27,7 @@
 {% elif tool == 'text' %}
 <form id="text" class="tool two"><label for="in">{{ ui.old }}</label><textarea id="in" rows="8" spellcheck="false" placeholder="{{ ui.paste }}"></textarea>
 <label for="outt">{{ ui.new }}</label><textarea id="outt" rows="8" lang="hi" readonly placeholder="{{ ui.out }}"></textarea><button type="button" class="btn copy">{{ ui['copy'] }}</button><p class="msg small" role="status"></p></form>{% endif %}
+{% if tool %}<dl class="tally" hidden><div><dt>{{ ui.visitors }}</dt><dd id="visitors"></dd></div><div><dt>{{ ui.documents }}</dt><dd id="documents"></dd></div></dl>{% endif %}
 </section>
 {% if tool == 'pdf' %}<section class="same" aria-labelledby="same"><h2 id="same">{{ ui.seen }}</h2><div><figure class="no"><figcaption>{{ ui.before }}</figcaption><img src="/static/other.webp?v={{ v }}" width="1001" height="615" alt="{{ ui.alt1 }}"></figure><figure class="yes"><figcaption>{{ ui.after }}</figcaption><img src="/static/ours.webp?v={{ v }}" width="1001" height="615" alt="{{ ui.alt2 }}"></figure></div></section>{% endif %}
 <div class="read{% if tool %} short{% endif %}">{% for h, t in c.body %}<section><h2>{{ h }}</h2><p>{{ t }}</p></section>{% endfor %}

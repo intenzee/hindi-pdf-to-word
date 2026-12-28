@@ -78,3 +78,30 @@ def test_stream_keeps_talking_then_gives_the_file(web, monkeypatch):
 
 def test_google_can_check_the_owner(web):
     r = web.get("/google91e6bb2f288e2b61.html"); assert r.status_code == 200 and r.text == "google-site-verification: google91e6bb2f288e2b61.html"
+
+
+class Store:
+    """Stands in for the Redis store"""
+    def __init__(self): self.n = {}
+    def __call__(self, *commands):
+        out = []
+        for c in commands:
+            if c[0] == "INCR": self.n[c[1]] = self.n.get(c[1], 0) + 1; out.append(self.n[c[1]])
+            else: out.append([str(self.n[k]) if k in self.n else None for k in c[1:]])
+        return out
+
+
+def test_totals_count_each_browser_once_and_each_finished_file(web, monkeypatch):
+    t = A.Tally("https://store", "x"); store = Store(); monkeypatch.setattr(t, "_call", store); monkeypatch.setattr(A, "tally", t); monkeypatch.setattr(A, "greeted", {})
+    for _ in range(3): assert web.post("/api/visit").json() == {"visitors": 1, "documents": 0}
+    send(web, "form.pdf"); send(web, "x.pdf", b"%PDF-1.4 junk"); assert web.post("/api/visit").json() == {"visitors": 1, "documents": 1}
+    other = TestClient(A.app); assert other.post("/api/visit").json()["visitors"] == 2 and other.cookies["seen"] == "1"
+    for _ in range(60): TestClient(A.app).post("/api/visit")
+    assert store.n["total:visitors"] == 50  # one network cannot pump the number up
+    quiet = TestClient(A.app, cookies={"nocount": "1"}); quiet.post("/api/visit"); send(quiet, "form.pdf"); assert store.n == {"total:visitors": 50, "total:documents": 1}
+
+
+def test_site_works_without_the_store(web, monkeypatch):
+    assert A.Tally("", "").get("visitors") is None
+    t = A.Tally("https://store", "x"); monkeypatch.setattr(t, "_call", lambda *c: 1 / 0); monkeypatch.setattr(A, "tally", t); monkeypatch.setattr(A, "greeted", {})
+    assert web.post("/api/visit").json() == {} and send(web, "form.pdf").status_code == 200

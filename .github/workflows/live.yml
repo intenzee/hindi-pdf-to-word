@@ -18,5 +18,5 @@ jobs:
           w.write('long.pdf')"
           ls -la long.pdf; bad=0
           for i in 1 2 3 4; do
-            curl -sS -m 200 -o out.bin -w "scan $i %{http_code} %{time_total}s %{size_download}B exit %{exitcode}\n" -F file=@long.pdf https://hindi-pdf-to-word.vercel.app/api/stream || bad=1
+            curl -sS -m 200 -o out.bin -w "scan $i %{http_code} %{time_total}s %{size_download}B exit %{exitcode}\n" -b nocount=1 -F file=@long.pdf https://hindi-pdf-to-word.vercel.app/api/stream || bad=1
             head -1 out.bin | tr -s ' ' | cut -c1-250; done; exit $bad
