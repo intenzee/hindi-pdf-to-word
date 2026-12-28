@@ -1,12 +1,12 @@
 """Convert one PDF in its own process, so a bad file can never take the site down.
 stdin: PDF. stdout: 4-byte length, JSON report, then the Word file."""
-import json, struct, sys
+import json, os, struct, sys
 
 
 def main():
     try:
         import resource
-        resource.setrlimit(resource.RLIMIT_CPU, (120, 125))
+        most = max(120, int(os.getenv("CONVERT_SECONDS", "150"))); resource.setrlimit(resource.RLIMIT_CPU, (most, most + 5))
         if sys.platform == "linux": resource.setrlimit(resource.RLIMIT_AS, (1200 << 20, 1200 << 20))
     except (ImportError, ValueError, OSError): pass
     from .convert import CannotConvert, convert
