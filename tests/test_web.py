@@ -64,3 +64,13 @@ def test_long_queue_says_busy_and_costs_nothing(web, monkeypatch):
     monkeypatch.setattr(site, "QUEUE", .05); monkeypatch.setattr(site, "busy", asyncio.Semaphore(0))
     before = web.get("/api/left").json()["left"]; r = send(web, "x.pdf", b"%PDF-1.4 x")
     assert r.status_code == 503 and r.json()["code"] == "busy" and web.get("/api/left").json()["left"] == before
+
+
+def test_stream_keeps_talking_then_gives_the_file(web, monkeypatch):
+    import json
+    from web import app as site
+    r = web.post("/api/stream", files={"file": ("a.pdf", (S / "form.pdf").read_bytes(), "application/pdf")}); head, _, doc = r.content.partition(b"\n")
+    assert r.status_code == 200 and json.loads(head)["report"]["pages"] == 1 and doc[:2] == b"PK"
+    n = json.loads(head)["report"]["left"]; assert web.get("/api/left").json()["left"] == n
+    r = web.post("/api/stream", files={"file": ("a.pdf", b"hello", "application/pdf")}); assert json.loads(r.content) == {"status": 415, "code": "not_pdf"}
+    assert web.get("/api/left").json()["left"] == n

@@ -16,9 +16,12 @@
       show(say(W.working, { f: f.name })); work.hidden = false; const slow = setTimeout(() => { msg.textContent = W.slow; }, 6000);
       try {
         const body = new FormData(); body.append('file', f);
-        const r = await fetch('/api/convert', { method: 'POST', body });
-        if (!r.ok) { const e = await r.json().catch(() => ({ code: r.status === 413 ? 'too_big' : 'failed' })); fail(e.code, { mb: pdf.dataset.mb, ...e }); if (e.code === 'limit') count(0); return; }
-        const i = JSON.parse(r.headers.get('X-Report')); link = URL.createObjectURL(await r.blob());
+        const r = await fetch('/api/stream', { method: 'POST', body });
+        if (!r.ok) { const e = await r.json().catch(() => ({ code: r.status === 413 ? 'too_big' : 'failed' })); fail(e.code, { mb: pdf.dataset.mb, ...e }); return; }
+        const all = new Uint8Array(await r.arrayBuffer()), end = all.indexOf(10), e = JSON.parse(new TextDecoder().decode(all.subarray(0, end)));  // spaces, one line of JSON, the file
+        fetch('/api/left').catch(() => {});  // lets the browser carry today's count
+        if (e.status !== 200) { fail(e.code, { mb: pdf.dataset.mb, ...e }); if (e.code === 'limit') count(0); return; }
+        const i = e.report; link = URL.createObjectURL(new Blob([all.subarray(end + 1)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
         clearTimeout(slow); work.hidden = true; show(W.done);
         const add = t => { const li = document.createElement('li'); li.textContent = t; notes.append(li); };
         if (i.fixed) add(say(W.fixed, { n: i.fixed, p: i.pages })); if (i.read.length) add(say(W.read, { l: i.read.join(', ') })); if (i.mended.length) add(say(W.mended, { l: i.mended.join(', ') })); if (!i.fixed && !i.read.length && !i.mended.length) add(W.plain);

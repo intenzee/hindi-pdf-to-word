@@ -83,7 +83,10 @@ def sitemap():
 
 
 @app.get("/api/left")
-def left(req: Request): return {"left": quota.left(visitor(req) or "new", ip_of(req), req.cookies.get("used")), "free": FREE}
+def left(req: Request):
+    vid, used = visitor(req), req.cookies.get("used"); r = JSONResponse({"left": quota.left(vid or "new", ip_of(req), used), "free": FREE})
+    if vid: remember(r, vid, quota.note(vid, used))
+    return r
 
 
 @app.post("/api/text")
@@ -105,14 +108,33 @@ async def run(data):
     n = struct.unpack(">I", out[:4])[0]; return json.loads(out[4:4 + n]), out[4 + n:]
 
 
+@app.post("/api/stream")
+async def stream(req: Request, file: UploadFile):
+    """The same as /api/convert, but sends a space every few seconds while working: networks drop connections that stay silent.
+    Then one line of JSON (status, report) and the Word file."""
+    vid = visitor(req) or secrets.token_hex(16); job = asyncio.ensure_future(answer(req, file, await file.read(MAX_MB * 1024 * 1024 + 1), vid))
+    async def beat():
+        try:
+            while not (await asyncio.wait({job}, timeout=4))[0]: yield b" "
+            r = job.result(); ok = r.status_code == 200
+            yield (json.dumps({"status": 200, "report": json.loads(r.headers["x-report"])} if ok else {"status": r.status_code, **json.loads(r.body)}) + "\n").encode()
+            if ok:
+                async for part in r.body_iterator: yield part
+        except Exception: yield b'{"status": 500, "code": "failed"}\n'
+        finally: job.cancel()
+    r = StreamingResponse(beat(), media_type="application/octet-stream", headers={"X-Accel-Buffering": "no"}); remember(r, vid); return r
+
+
 @app.post("/api/convert")
-async def convert(req: Request, file: UploadFile):
+async def convert(req: Request, file: UploadFile): return await answer(req, file, await file.read(MAX_MB * 1024 * 1024 + 1), visitor(req) or secrets.token_hex(16))
+
+
+async def answer(req, file, data, vid):
     global waiting
     site = req.headers.get("sec-fetch-site")
     if site and site not in ("same-origin", "none"): return JSONResponse({"code": "failed"}, 403)
-    vid, ip = visitor(req) or secrets.token_hex(16), ip_of(req); used = req.cookies.get("used")
+    ip = ip_of(req); used = req.cookies.get("used")
     def no(code, status, **x): r = JSONResponse({"code": code, **x}, status); remember(r, vid); return r
-    data = await file.read(MAX_MB * 1024 * 1024 + 1)
     if len(data) > MAX_MB * 1024 * 1024: return no("too_big", 413)
     if b"%PDF" not in data[:1024]: return no("not_pdf", 415)
     if waiting >= 12: return no("busy", 503)
