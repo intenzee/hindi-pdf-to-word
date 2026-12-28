@@ -211,3 +211,10 @@ def test_figure_that_breaks_a_list_is_marked():
     ws = [(t, 10 + 45 * (i % 5), 20 + 14 * (i // 5) + (i % 3) * .4, 40, 9, 95, ("1", "1", str(i // 5))) for i, t in enumerate(txt)]
     assert [i for i, w in enumerate(scan._listed([], ws, 9)) if w[5] < 60] == [7, 13] and [w[0] for w in scan._listed([], ws, 9)] == txt
     mixed = [(str(7 ** (i % 6 + 3)), 10 + 45 * (i % 5), 20 + 14 * (i // 5), 40, 9, 95, ("1", "1", str(i // 5))) for i in range(30)]; assert scan._listed([], mixed, 9) == mixed  # ordinary figures are left alone
+
+
+@needs_reader
+def test_no_time_left_to_find_the_way_up_still_gives_a_file(monkeypatch):
+    def late(image): raise ocr.TooSlow
+    monkeypatch.setattr(scan, "turned", late); r = convert((HERE / "scan_strips.pdf").read_bytes())
+    assert r.warnings == [dict(code="slow", pages=[1])] and len(Document(io.BytesIO(r.docx)).inline_shapes) == 1

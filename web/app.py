@@ -105,7 +105,9 @@ async def run(data):
     finally:
         if p.returncode is None: p.kill(); await p.wait()
     if len(out) < 4: return {"ok": False, "code": "too_big" if p.returncode else "failed"}, b""
-    n = struct.unpack(">I", out[:4])[0]; return json.loads(out[4:4 + n]), out[4 + n:]
+    n = struct.unpack(">I", out[:4])[0]; info = json.loads(out[4:4 + n])
+    if info.get("kind"): print("conversion failed:", info["kind"], file=sys.stderr, flush=True)  # the kind of error only, nothing from the file
+    return info, out[4 + n:]
 
 
 @app.post("/api/stream")

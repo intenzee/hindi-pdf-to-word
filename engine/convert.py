@@ -64,8 +64,9 @@ def convert(data: bytes, max_pages: int = 50) -> Result:
             def shoot(p):  # 300 dots an inch; phone apps save pages metres wide, which are read as A4
                 big = max(img[p - 1].get_size()); k = 3508 / big if p in picture and big > 1200 else min(300 / 72, 4400 / big); pic = img[p - 1].render(scale=k).to_pil(); turns[p] = scan.turned(pic) if p in picture else 0; return pic.rotate(turns[p], expand=True) if turns[p] else pic, k * shrink(p)
             def look(p):
-                with lock: pic, k = shoot(p)  # pdfium does one thing at a time, and only pages being read are held in memory
-                try: return (p, *scan.read(pic, k))
+                try:  # finding out which way up a page is takes the reader too, so it can also run out of time
+                    with lock: pic, k = shoot(p)  # pdfium does one thing at a time, and only pages being read are held in memory
+                    return (p, *scan.read(pic, k))
                 except ocr.TooSlow: slow.append(p); return p, None, [], 0
             def letters(p):
                 with lock: k = 300 / 72 if max(img[p - 1].get_size()) < 1100 else 2; pic = shots[p] = (img[p - 1].render(scale=k).to_pil(), k)
