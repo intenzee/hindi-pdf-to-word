@@ -21,7 +21,7 @@
 <section class="top {{ tool or 'plain' }}"><div class="say"><h1>{{ c.h1 }}</h1><p class="lead">{{ c.lead }}</p>
 </div>
 {% if tool == 'pdf' %}
-<form id="pdf" class="tool" novalidate><label class="drop" for="file"><strong>{{ ui.drop }}</strong><span class="btn">{{ ui.pick }}</span><input id="file" name="file" type="file" accept="application/pdf,.pdf"></label>
+<form id="pdf" class="tool" data-mb="{{ mb }}" novalidate><label class="drop" for="file"><strong>{{ ui.drop }}</strong><span class="btn">{{ ui.pick }}</span><input id="file" name="file" type="file" accept="application/pdf,.pdf"></label>
 <div class="state" hidden><p class="msg" role="status" aria-live="polite"></p><div class="work" hidden><i></i></div><ul class="notes"></ul><a class="btn save" hidden></a><button type="button" class="again" hidden>{{ ui.js.again }}</button></div>
 <p class="small" id="left">{{ ui.limits.format(mb=mb, pages=pages, free=free) }}</p><p class="small">{{ ui.privacy }}</p></form>
 {% elif tool == 'text' %}

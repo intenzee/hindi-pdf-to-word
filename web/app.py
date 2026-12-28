@@ -1,6 +1,6 @@
-import asyncio, json, os, pathlib, re, secrets, struct, sys, urllib.parse
+import asyncio, json, os, pathlib, re, secrets, struct, sys, time, urllib.parse
 from fastapi import FastAPI, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.formparsers import MultiPartParser
@@ -11,6 +11,7 @@ from .quota import FREE, Quota
 HERE = pathlib.Path(__file__).parent
 NAME = os.getenv("SITE_NAME", "Hindi PDF to Word"); SITE = os.getenv("SITE_URL", "http://localhost:8000").rstrip("/")
 MAX_MB, MAX_PAGES, WAIT = int(os.getenv("MAX_MB", "15")), int(os.getenv("MAX_PAGES", "50")), int(os.getenv("CONVERT_SECONDS", "150"))
+QUEUE = float(os.getenv("QUEUE_SECONDS", "45"))  # queue + conversion must end before the host cuts the request off
 HOPS = int(os.getenv("PROXY_HOPS", "0"))  # how many trusted proxies sit in front of the app
 MultiPartParser.spool_max_size = (MAX_MB + 2) * 1024 * 1024  # uploads stay in memory, as the privacy page promises
 LIVE = SITE.startswith("https://"); SECRET = os.getenv("SECRET_KEY") or ""
@@ -46,7 +47,9 @@ def visitor(req):
     v = req.cookies.get("vid", ""); return v if re.fullmatch(r"[0-9a-f]{32}", v) else ""
 
 
-def remember(resp, vid): resp.set_cookie("vid", vid, max_age=86400 * 365, httponly=True, samesite="lax", secure=LIVE)
+def remember(resp, vid, note=None):
+    for k, v, age in (("vid", vid, 86400 * 365), ("used", note, 86400)):
+        if v: resp.set_cookie(k, v, max_age=age, httponly=True, samesite="lax", secure=LIVE)
 
 
 def url(slug, lang): return SITE + ("/hi" if lang == "hi" else "") + ("/" + slug if slug else "/" if lang == "en" else "")
@@ -65,7 +68,17 @@ def show(req, slug, lang, status=200):
 
 
 @app.api_route("/healthz", methods=["GET", "HEAD"])
-def health(): return PlainTextResponse("ok")
+def health():
+    """ok, then how long this server has run and its memory, to see restarts and shortages"""
+    def of(name):
+        try: return " ".join(pathlib.Path("/sys/fs/cgroup", name).read_text().split())
+        except OSError: return "-"
+    try: free = " ".join(l.split()[1] for l in open("/proc/meminfo") if l.startswith(("MemTotal", "MemAvailable")))
+    except OSError: free = "-"
+    return PlainTextResponse(f"ok {BORN[1]} {time.monotonic() - BORN[0]:.0f}s kb {free} cgroup {of('memory.current')} {of('memory.max')} {of('memory.events')}")
+
+
+BORN = time.monotonic(), secrets.token_hex(2)
 
 
 @app.api_route("/robots.txt", methods=["GET", "HEAD"])
@@ -80,7 +93,10 @@ def sitemap():
 
 
 @app.get("/api/left")
-def left(req: Request): return {"left": quota.left(visitor(req) or "new", ip_of(req)), "free": FREE}
+def left(req: Request):
+    vid, used = visitor(req), req.cookies.get("used"); r = JSONResponse({"left": quota.left(vid or "new", ip_of(req), used), "free": FREE})
+    if vid: remember(r, vid, quota.note(vid, used))
+    return r
 
 
 @app.post("/api/text")
@@ -99,36 +115,60 @@ async def run(data):
     finally:
         if p.returncode is None: p.kill(); await p.wait()
     if len(out) < 4: return {"ok": False, "code": "too_big" if p.returncode else "failed"}, b""
-    n = struct.unpack(">I", out[:4])[0]; return json.loads(out[4:4 + n]), out[4 + n:]
+    n = struct.unpack(">I", out[:4])[0]; info = json.loads(out[4:4 + n])
+    if info.get("kind"): print("conversion failed:", info["kind"], file=sys.stderr, flush=True)  # the kind of error only, nothing from the file
+    return info, out[4 + n:]
+
+
+@app.post("/api/stream")
+async def stream(req: Request, file: UploadFile):
+    """The same as /api/convert, but sends a space every few seconds while working: networks drop connections that stay silent.
+    Then one line of JSON (status, report) and the Word file."""
+    vid = visitor(req) or secrets.token_hex(16); job = asyncio.ensure_future(answer(req, file, await file.read(MAX_MB * 1024 * 1024 + 1), vid))
+    async def beat():
+        try:
+            while not (await asyncio.wait({job}, timeout=4))[0]: yield b" "
+            r = job.result(); ok = r.status_code == 200
+            yield (json.dumps({"status": 200, "report": json.loads(r.headers["x-report"])} if ok else {"status": r.status_code, **json.loads(r.body)}) + "\n").encode()
+            if ok:
+                async for part in r.body_iterator: yield part
+        except Exception: yield b'{"status": 500, "code": "failed"}\n'
+        finally: job.cancel()
+    r = StreamingResponse(beat(), media_type="application/octet-stream", headers={"X-Accel-Buffering": "no"}); remember(r, vid); return r
 
 
 @app.post("/api/convert")
-async def convert(req: Request, file: UploadFile):
+async def convert(req: Request, file: UploadFile): return await answer(req, file, await file.read(MAX_MB * 1024 * 1024 + 1), visitor(req) or secrets.token_hex(16))
+
+
+async def answer(req, file, data, vid):
     global waiting
     site = req.headers.get("sec-fetch-site")
     if site and site not in ("same-origin", "none"): return JSONResponse({"code": "failed"}, 403)
-    vid, ip = visitor(req) or secrets.token_hex(16), ip_of(req)
+    ip = ip_of(req); used = req.cookies.get("used")
     def no(code, status, **x): r = JSONResponse({"code": code, **x}, status); remember(r, vid); return r
-    data = await file.read(MAX_MB * 1024 * 1024 + 1)
     if len(data) > MAX_MB * 1024 * 1024: return no("too_big", 413)
     if b"%PDF" not in data[:1024]: return no("not_pdf", 415)
     if waiting >= 12: return no("busy", 503)
     # a browser without our cookie yet is counted against its network, so clearing cookies is not endless
-    ticket = quota.take(vid, ip)
+    ticket = quota.take(vid, ip, used)
     if not ticket: return no("limit", 429)
     done = False; waiting += 1
     try:
-        async with busy: info, doc = await run(data)
+        try: await asyncio.wait_for(busy.acquire(), QUEUE)
+        except asyncio.TimeoutError: return no("busy", 503)
+        try: info, doc = await run(data)
+        finally: busy.release()
         done = info["ok"]
     finally:
         waiting -= 1
         if not done: quota.give_back(ticket)
     if not done: return no(info["code"], 422, pages=info.get("pages"), limit=MAX_PAGES)
     base = re.sub(r"\.pdf$", "", pathlib.PurePath(file.filename or "document.pdf").name, flags=re.I)[:80] or "document"
-    r = Response(doc, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    r = StreamingResponse((doc[i:i + 65536] for i in range(0, len(doc), 65536)), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")  # in pieces: some hosts cap the size of an answer sent whole
     r.headers["Content-Disposition"] = "attachment; filename=\"converted.docx\"; filename*=UTF-8''" + urllib.parse.quote(base + ".docx")
-    r.headers["X-Report"] = json.dumps({"pages": info["pages"], "fixed": info["fixed"], "read": info["read"], "warnings": info["warnings"], "left": quota.left(vid, ip)})
-    remember(r, vid); return r
+    r.headers["X-Report"] = json.dumps({"pages": info["pages"], "fixed": info["fixed"], "read": info["read"], "mended": info["mended"], "warnings": info["warnings"], "left": quota.left(vid, ip)})
+    remember(r, vid, quota.note(vid)); return r
 
 
 @app.api_route("/{path:path}", methods=["GET", "HEAD"], response_class=HTMLResponse)

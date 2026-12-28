@@ -3,14 +3,21 @@
 ## 1. Buy the name
 `hindipdftoword.com` and `hindipdftoword.in` looked unregistered on 27 December 2026. Check again before paying, and search for existing trademarks. To use another name, set `SITE_NAME`.
 
+## Live now (28 December 2026)
+https://hindi-pdf-to-word.vercel.app, on Vercel's free plan. Publish again with `vercel deploy --prod` from the project folder.
+
+- Files up to 4 MB (Vercel refuses more than 4.5 MB), 1 CPU, about 20 to 30 seconds per scanned page. Reading stops after 45 seconds, about 2 scanned pages, because some mobile networks lose answers that take longer. The rest stay pictures, with a note. A bigger server removes this limit.
+- The free plan has a monthly allowance of computing time and pauses the site when it is used up. Check its rules on commercial use before charging money.
+- Settings there: `SITE_URL`, `SECRET_KEY`, `PROXY_HOPS=1`, `MAX_MB=4`, `WORKERS=1`, `OCR_THREADS=1`, `CONVERT_SECONDS=230`, `OCR_BUDGET=45`. Queue (45 s) plus conversion must stay under Vercel's 300 seconds.
+
 ## 2. Host it
-Any host that runs a Dockerfile works. Reading scans needs real CPU: plan for 1–2 CPUs and 2 GB memory. Google Cloud Run in Mumbai is a good fit, because it costs little while nobody is using it. Check current prices first.
-```
-gcloud run deploy hindi-pdf-to-word --source . --region asia-south1 --allow-unauthenticated \
-  --cpu 2 --memory 2Gi --max-instances 1 --concurrency 20 --timeout 300 \
-  --set-env-vars SITE_URL=https://YOUR-DOMAIN,PROXY_HOPS=1,SECRET_KEY=$(openssl rand -hex 32)
-```
-Keep one instance: the daily count lives on that instance and starts again when it restarts. Move it to a shared database before adding more.
+It runs on Vercel from the Dockerfile (project `hindi-pdf-to-word`). `vercel deploy` makes a preview, `vercel deploy --prod` replaces the public site.
+
+Settings there: `SITE_URL`, `SECRET_KEY`, `PROXY_HOPS=1`, `MAX_MB=4` (Vercel refuses uploads over 4.5 MB), `PORT`.
+
+Vercel's free Hobby plan is for non-commercial use. Move to a paid plan or another host before charging anyone. Any host that runs a Dockerfile works: 1 to 2 CPUs and 2 GB of memory. On a host without the upload limit, set `MAX_MB=15`.
+
+The daily count travels in a signed cookie, so it holds when the host runs several copies. The cap per network is kept by each copy on its own.
 
 | Setting | Meaning |
 |---|---|

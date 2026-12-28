@@ -1,19 +1,19 @@
 """Convert one PDF in its own process, so a bad file can never take the site down.
 stdin: PDF. stdout: 4-byte length, JSON report, then the Word file."""
-import json, struct, sys
+import json, os, struct, sys
 
 
 def main():
     try:
         import resource
-        resource.setrlimit(resource.RLIMIT_CPU, (120, 125))
+        most = max(120, int(os.getenv("CONVERT_SECONDS", "150"))); resource.setrlimit(resource.RLIMIT_CPU, (most, most + 5))
         if sys.platform == "linux": resource.setrlimit(resource.RLIMIT_AS, (1200 << 20, 1200 << 20))
     except (ImportError, ValueError, OSError): pass
     from .convert import CannotConvert, convert
     doc = b""
     try:
         r = convert(sys.stdin.buffer.read(), int(sys.argv[1]) if len(sys.argv) > 1 else 50)
-        info, doc = dict(ok=True, pages=r.pages, fixed=r.fixed_pages, read=r.read_pages, warnings=r.warnings), r.docx
+        info, doc = dict(ok=True, pages=r.pages, fixed=r.fixed_pages, read=r.read_pages, mended=r.mended, warnings=r.warnings), r.docx
     except CannotConvert as e: info = dict(ok=False, code=e.code, **e.info)
     except MemoryError: info = dict(ok=False, code="too_big")
     except Exception as e: info = dict(ok=False, code="failed", kind=type(e).__name__)
