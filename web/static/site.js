@@ -9,6 +9,15 @@
     const show = (t, bad) => { drop.hidden = true; state.hidden = false; state.classList.toggle('bad', !!bad); msg.textContent = t; };
     const reset = () => { drop.hidden = false; state.hidden = true; input.value = ''; input.focus(); };
     const fail = (code, o) => { work.hidden = true; again.hidden = false; show(say(W.err[code] || W.err.failed, o), true); };
+    const whole = async r => {  // the server says something every 4 seconds; 25 quiet seconds mean the connection is lost
+      const from = r.body.getReader(), parts = []; let size = 0;
+      for (;;) {
+        let t; const quiet = new Promise((_, no) => { t = setTimeout(() => no(new Error('quiet')), 25000); });
+        let got; try { got = await Promise.race([from.read(), quiet]); } catch (e) { from.cancel().catch(() => {}); throw e; } finally { clearTimeout(t); }
+        if (got.done) break; parts.push(got.value); size += got.value.length;
+      }
+      const all = new Uint8Array(size); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; } return all;
+    };
     const send = async f => {
       if (!f || running) return;
       running = true; notes.replaceChildren(); save.hidden = again.hidden = true; if (link) URL.revokeObjectURL(link);
@@ -18,7 +27,7 @@
         const body = new FormData(); body.append('file', f);
         const r = await fetch('/api/stream', { method: 'POST', body });
         if (!r.ok) { const e = await r.json().catch(() => ({ code: r.status === 413 ? 'too_big' : 'failed' })); fail(e.code, { mb: pdf.dataset.mb, ...e }); return; }
-        const all = new Uint8Array(await r.arrayBuffer()), end = all.indexOf(10), e = JSON.parse(new TextDecoder().decode(all.subarray(0, end)));  // spaces, one line of JSON, the file
+        const all = await whole(r), end = all.indexOf(10), e = JSON.parse(new TextDecoder().decode(all.subarray(0, end)));  // spaces, one line of JSON, the file
         fetch('/api/left').catch(() => {});  // lets the browser carry today's count
         if (e.status !== 200) { fail(e.code, { mb: pdf.dataset.mb, ...e }); if (e.code === 'limit') count(0); return; }
         const i = e.report; link = URL.createObjectURL(new Blob([all.subarray(end + 1)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
