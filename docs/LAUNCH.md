@@ -6,9 +6,9 @@
 ## Live now (28 December 2026)
 https://hindi-pdf-to-word.vercel.app, on Vercel's free plan. Publish again with `vercel deploy --prod` from the project folder.
 
-- Files up to 4 MB (Vercel refuses more than 4.5 MB), 1 CPU, about 20 to 30 seconds per scanned page. Pages that do not fit in the time stay pictures, with a note.
+- Files up to 4 MB (Vercel refuses more than 4.5 MB), 1 CPU, about 20 to 30 seconds per scanned page. The server dropped requests at about 77 seconds in tests, cause unknown, so reading stops after 45 seconds: about 3 scanned pages. The rest stay pictures, with a note. A bigger server removes this limit.
 - The free plan has a monthly allowance of computing time and pauses the site when it is used up. Check its rules on commercial use before charging money.
-- Settings there: `SITE_URL`, `SECRET_KEY`, `PROXY_HOPS=1`, `MAX_MB=4`, `WORKERS=1`, `OCR_THREADS=1`, `CONVERT_SECONDS=230`, `OCR_BUDGET=130`. Queue (45 s) plus conversion must stay under Vercel's 300 seconds.
+- Settings there: `SITE_URL`, `SECRET_KEY`, `PROXY_HOPS=1`, `MAX_MB=4`, `WORKERS=1`, `OCR_THREADS=1`, `CONVERT_SECONDS=230`, `OCR_BUDGET=45`. Queue (45 s) plus conversion must stay under Vercel's 300 seconds.
 
 ## 2. Host it
 It runs on Vercel from the Dockerfile (project `hindi-pdf-to-word`). `vercel deploy` makes a preview, `vercel deploy --prod` replaces the public site.
