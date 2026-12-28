@@ -24,7 +24,7 @@ Final test on 153 public PDFs from websites that were never used while building,
 Another 214 PDFs were used for finding and fixing mistakes; the average there is 76.
 Apple Vision served as the independent reader. It makes mistakes too, so the scores are a guide, not exact truth. Other converters were not tested on these files.
 
-Known limits: newspapers do not work yet, very blurred scans may be refused or stay pictures, only the first 10 scanned pages of a file are read, and some wrong characters are not marked yellow.
+Known limits: newspapers do not work yet, very blurred scans may be refused or stay pictures, the live site reads about 2 scanned pages per file (10 at most on a faster computer), and some wrong characters are not marked yellow.
 
 ## How it works
 1. `engine/legacy.py` spots old fonts (even with the name hidden) and maps their letters to Unicode.

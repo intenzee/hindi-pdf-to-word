@@ -74,3 +74,7 @@ def test_stream_keeps_talking_then_gives_the_file(web, monkeypatch):
     n = json.loads(head)["report"]["left"]; assert web.get("/api/left").json()["left"] == n
     r = web.post("/api/stream", files={"file": ("a.pdf", b"hello", "application/pdf")}); assert json.loads(r.content) == {"status": 415, "code": "not_pdf"}
     assert web.get("/api/left").json()["left"] == n
+
+
+def test_google_can_check_the_owner(web):
+    r = web.get("/google91e6bb2f288e2b61.html"); assert r.status_code == 200 and r.text == "google-site-verification: google91e6bb2f288e2b61.html"

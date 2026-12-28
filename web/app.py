@@ -67,6 +67,10 @@ def show(req, slug, lang, status=200):
         pre=pre, home=pre or "/", nav=[(pre + "/" + s if s else pre or "/", PAGES[s][lang]["nav"], s == slug) for s in PAGES], site=SITE, verify=os.getenv("GOOGLE_VERIFY"), v=VERSION, free=FREE, mb=MAX_MB, pages=MAX_PAGES, js=json.dumps(UI[lang]["js"], ensure_ascii=False).replace("<", "\\u003c")), status_code=status)
 
 
+@app.api_route("/google91e6bb2f288e2b61.html", methods=["GET", "HEAD"])  # proves to Google Search Console who owns the site; keep it
+def google(): return HTMLResponse("google-site-verification: google91e6bb2f288e2b61.html")
+
+
 @app.api_route("/healthz", methods=["GET", "HEAD"])
 def health():
     """ok, then how long this server has run and its memory, to see restarts and shortages"""
