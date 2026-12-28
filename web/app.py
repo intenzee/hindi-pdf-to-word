@@ -1,4 +1,4 @@
-import asyncio, json, os, pathlib, re, secrets, struct, sys, urllib.parse
+import asyncio, json, os, pathlib, re, secrets, struct, sys, time, urllib.parse
 from fastapi import FastAPI, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -68,7 +68,17 @@ def show(req, slug, lang, status=200):
 
 
 @app.api_route("/healthz", methods=["GET", "HEAD"])
-def health(): return PlainTextResponse("ok")
+def health():
+    """ok, then how long this server has run and its memory, to see restarts and shortages"""
+    def of(name):
+        try: return " ".join(pathlib.Path("/sys/fs/cgroup", name).read_text().split())
+        except OSError: return "-"
+    try: free = " ".join(l.split()[1] for l in open("/proc/meminfo") if l.startswith(("MemTotal", "MemAvailable")))
+    except OSError: free = "-"
+    return PlainTextResponse(f"ok {BORN[1]} {time.monotonic() - BORN[0]:.0f}s kb {free} cgroup {of('memory.current')} {of('memory.max')} {of('memory.events')}")
+
+
+BORN = time.monotonic(), secrets.token_hex(2)
 
 
 @app.api_route("/robots.txt", methods=["GET", "HEAD"])
