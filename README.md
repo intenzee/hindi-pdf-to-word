@@ -4,16 +4,27 @@ Turns Hindi PDFs into Word files with real, editable Hindi, keeping the layout.
 Most converters fail on these files because the Hindi is stored as English letters (Kruti Dev, DevLys), scrambled, or only a picture.
 
 ## Results
-Hindi words that match an independent reader (Apple Vision), on public government and court pages. Run `tools/evaluate.py` and `tools/evaluate2.py` to repeat it.
+Final test on 153 public PDFs from websites that were never used while building, run once on 28 December 2026 (`tools/score.py`). The score is out of 100 and strict: it counts words, numbers, layout, page count, tables, pictures and junk, not only words. "Before" is the first version of this converter.
 
-| Kind of page | Pages | Typical | Lowest |
-|---|---|---|---|
-| Kruti Dev / DevLys | 17 | 99% | 97% |
-| Scrambled hidden text | 6 | 97.5% | 97% |
-| Other old font (ISRO report) | 2 | 95% | 93% |
-| Scans | 15 | 93% | 69% |
+| Kind of PDF | Files | Before | Now, average | Now, middle file |
+|---|---|---|---|---|
+| Kruti Dev / DevLys | 27 | 60 | 77 | 84 |
+| Text that copies wrongly | 26 | 47 | 66 | 84 |
+| Normal Hindi | 18 | 58 | 75 | 86 |
+| Clean scans | 34 | 26 | 69 | 76 |
+| Scans with hidden text | 10 | 25 | 64 | 66 |
+| Poor scans | 17 | 20 | 58 | 61 |
+| Other old fonts | 6 | 35 | 70 | 83 |
+| Chanakya | 2 | 44 | 48 | 48 |
+| English | 5 | 72 | 81 | 94 |
+| English scans | 4 | 25 | 88 | 91 |
+| Newspapers | 4 | 0 | 7 | 4 |
+| **All** | 153 | 40 | 68 | 78 |
 
-The reader is a check, not perfect truth. These are the pages the converter was built against, so expect lower scores on new files.
+Another 214 PDFs were used for finding and fixing mistakes; the average there is 76.
+Apple Vision served as the independent reader. It makes mistakes too, so the scores are a guide, not exact truth. Other converters were not tested on these files.
+
+Known limits: newspapers do not work yet, very blurred scans may be refused or stay pictures, only the first 10 scanned pages of a file are read, and some wrong characters are not marked yellow.
 
 ## How it works
 1. `engine/legacy.py` spots old fonts (even with the name hidden) and maps their letters to Unicode.

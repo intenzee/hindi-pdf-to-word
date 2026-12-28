@@ -56,3 +56,11 @@ def test_big_uploads_refused_and_never_on_disk(web, monkeypatch):
     monkeypatch.setattr(tempfile.SpooledTemporaryFile, "rollover", lambda self: pytest.fail("upload was written to disk"))
     assert send(web, "x.pdf", b"%PDF-1.4 " + b"0" * 9_000_000).json()["code"] in ("broken", "failed")
     assert send(web, "x.pdf", b"0" * 17_000_000).status_code == 413
+
+
+def test_long_queue_says_busy_and_costs_nothing(web, monkeypatch):
+    import asyncio
+    from web import app as site
+    monkeypatch.setattr(site, "QUEUE", .05); monkeypatch.setattr(site, "busy", asyncio.Semaphore(0))
+    before = web.get("/api/left").json()["left"]; r = send(web, "x.pdf", b"%PDF-1.4 x")
+    assert r.status_code == 503 and r.json()["code"] == "busy" and web.get("/api/left").json()["left"] == before

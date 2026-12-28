@@ -11,6 +11,7 @@ from .quota import FREE, Quota
 HERE = pathlib.Path(__file__).parent
 NAME = os.getenv("SITE_NAME", "Hindi PDF to Word"); SITE = os.getenv("SITE_URL", "http://localhost:8000").rstrip("/")
 MAX_MB, MAX_PAGES, WAIT = int(os.getenv("MAX_MB", "15")), int(os.getenv("MAX_PAGES", "50")), int(os.getenv("CONVERT_SECONDS", "150"))
+QUEUE = float(os.getenv("QUEUE_SECONDS", "45"))  # queue + conversion must end before the host cuts the request off
 HOPS = int(os.getenv("PROXY_HOPS", "0"))  # how many trusted proxies sit in front of the app
 MultiPartParser.spool_max_size = (MAX_MB + 2) * 1024 * 1024  # uploads stay in memory, as the privacy page promises
 LIVE = SITE.startswith("https://"); SECRET = os.getenv("SECRET_KEY") or ""
@@ -120,7 +121,10 @@ async def convert(req: Request, file: UploadFile):
     if not ticket: return no("limit", 429)
     done = False; waiting += 1
     try:
-        async with busy: info, doc = await run(data)
+        try: await asyncio.wait_for(busy.acquire(), QUEUE)
+        except asyncio.TimeoutError: return no("busy", 503)
+        try: info, doc = await run(data)
+        finally: busy.release()
         done = info["ok"]
     finally:
         waiting -= 1

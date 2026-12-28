@@ -3,6 +3,13 @@
 ## 1. Buy the name
 `hindipdftoword.com` and `hindipdftoword.in` looked unregistered on 27 December 2026. Check again before paying, and search for existing trademarks. To use another name, set `SITE_NAME`.
 
+## Live now (28 December 2026)
+https://hindi-pdf-to-word.vercel.app, on Vercel's free plan. Publish again with `vercel deploy --prod` from the project folder.
+
+- Files up to 4 MB (Vercel refuses more than 4.5 MB), 1 CPU, about 20 to 30 seconds per scanned page. Pages that do not fit in the time stay pictures, with a note.
+- The free plan has a monthly allowance of computing time and pauses the site when it is used up. Check its rules on commercial use before charging money.
+- Settings there: `SITE_URL`, `SECRET_KEY`, `PROXY_HOPS=1`, `MAX_MB=4`, `WORKERS=1`, `OCR_THREADS=1`, `CONVERT_SECONDS=230`, `OCR_BUDGET=130`. Queue (45 s) plus conversion must stay under Vercel's 300 seconds.
+
 ## 2. Host it
 It runs on Vercel from the Dockerfile (project `hindi-pdf-to-word`). `vercel deploy` makes a preview, `vercel deploy --prod` replaces the public site.
 
