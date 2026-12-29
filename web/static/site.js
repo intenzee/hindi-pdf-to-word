@@ -2,6 +2,12 @@
   const W = JSON.parse(document.getElementById('words').textContent), $ = (s, r = document) => r.querySelector(s);
   const say = (t, o = {}) => t.replace(/\{(\w+)\}/g, (_, k) => o[k] ?? '');
   const pdf = $('#pdf'), text = $('#text');
+  const totals = () => fetch('/api/visit', { method: 'POST', body: '{}' }).then(r => r.json()).then(t => {
+    if (!(t.visitors > 0)) return;
+    for (const k of ['visitors', 'documents']) $('#' + k).textContent = t[k].toLocaleString('en-IN');
+    $('.tally').hidden = false;
+  }).catch(() => {});
+  totals();
   if (pdf) {
     const drop = $('.drop', pdf), input = $('#file'), state = $('.state', pdf), msg = $('.msg', pdf), work = $('.work', pdf), notes = $('.notes', pdf), save = $('.save', pdf), again = $('.again', pdf), left = $('#left'), rules = left.textContent;
     let link, running = false;
@@ -9,6 +15,14 @@
     const show = (t, bad) => { drop.hidden = true; state.hidden = false; state.classList.toggle('bad', !!bad); msg.textContent = t; };
     const reset = () => { drop.hidden = false; state.hidden = true; input.value = ''; input.focus(); };
     const fail = (code, o) => { work.hidden = true; again.hidden = false; show(say(W.err[code] || W.err.failed, o), true); };
+    const shrink = async f => {  // phone photos are larger than the upload limit and sharper than the reader needs
+      if (!/^image\//.test(f.type)) return f;
+      try {
+        const b = await createImageBitmap(f, { imageOrientation: 'from-image' }), k = Math.min(1, 3200 / Math.max(b.width, b.height)), c = document.createElement('canvas'), x = c.getContext('2d');
+        c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(b, 0, 0, c.width, c.height); b.close();
+        const small = await new Promise(done => c.toBlob(done, 'image/jpeg', .88)); return small && small.size < f.size || k < 1 ? new File([small], f.name, { type: 'image/jpeg' }) : f;
+      } catch { return f; }
+    };
     const whole = async r => {  // the server says something every 4 seconds; 25 quiet seconds mean the connection is lost
       const from = r.body.getReader(), parts = []; let size = 0;
       for (;;) {
@@ -20,7 +34,7 @@
     };
     const send = async f => {
       if (!f || running) return;
-      running = true; notes.replaceChildren(); save.hidden = again.hidden = true; if (link) URL.revokeObjectURL(link);
+      running = true; f = await shrink(f); notes.replaceChildren(); save.hidden = again.hidden = true; if (link) URL.revokeObjectURL(link);
       if (f.size > pdf.dataset.mb * 1048576) { running = false; return fail('too_big', { mb: pdf.dataset.mb }); }
       show(say(W.working, { f: f.name })); work.hidden = false; const slow = setTimeout(() => { msg.textContent = W.slow; }, 6000);
       try {
@@ -35,7 +49,7 @@
         const add = t => { const li = document.createElement('li'); li.textContent = t; notes.append(li); };
         if (i.fixed) add(say(W.fixed, { n: i.fixed, p: i.pages })); if (i.read.length) add(say(W.read, { l: i.read.join(', ') })); if (i.mended.length) add(say(W.mended, { l: i.mended.join(', ') })); if (!i.fixed && !i.read.length && !i.mended.length) add(W.plain);
         const kept = i.warnings.flatMap(w => w.pages).sort((a, b) => a - b); if (kept.length) add(say(W.kept, { l: kept.join(', ') }));
-        save.href = link; save.download = f.name.replace(/\.pdf$/i, '') + '.docx'; save.textContent = W.save; save.hidden = again.hidden = false; save.focus(); count(i.left);
+        save.href = link; save.download = f.name.replace(/\.(pdf|jpe?g|png|webp)$/i, '') + '.docx'; save.textContent = W.save; save.hidden = again.hidden = false; save.focus(); count(i.left); totals();
       } catch { fail('network'); } finally { running = false; clearTimeout(slow); }
     };
     input.addEventListener('change', () => send(input.files[0])); again.addEventListener('click', reset); pdf.addEventListener('submit', e => e.preventDefault());
@@ -48,7 +62,7 @@
     const from = $('#in'), to = $('#outt'), note = $('.msg', text); let t, n = 0;
     from.addEventListener('input', () => { clearTimeout(t); t = setTimeout(async () => {
       const me = ++n; note.textContent = '';
-      try { const r = await fetch('/api/text', { method: 'POST', body: JSON.stringify({ text: from.value }) }), d = await r.json(); if (me === n) { if (r.ok) to.value = d.text; else note.textContent = W.err[d.code]; } }
+      try { const r = await fetch('/api/text', { method: 'POST', body: JSON.stringify({ text: from.value, to: text.dataset.to }) }), d = await r.json(); if (me === n) { if (r.ok) to.value = d.text; else note.textContent = W.err[d.code]; } }
       catch { if (me === n) note.textContent = W.err.network; }
     }, 200); });
     $('.copy', text).addEventListener('click', async () => { if (!to.value) return; try { await navigator.clipboard.writeText(to.value); } catch { to.select(); document.execCommand('copy'); } note.textContent = W.copied; });

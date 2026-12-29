@@ -10,9 +10,12 @@ def main():
         if sys.platform == "linux": resource.setrlimit(resource.RLIMIT_AS, (1200 << 20, 1200 << 20))
     except (ImportError, ValueError, OSError): pass
     from .convert import CannotConvert, convert
+    from .photo import as_pdf, is_photo
     doc = b""
     try:
-        r = convert(sys.stdin.buffer.read(), int(sys.argv[1]) if len(sys.argv) > 1 else 50)
+        data = sys.stdin.buffer.read()
+        if is_photo(data): data = as_pdf(data)
+        r = convert(data, int(sys.argv[1]) if len(sys.argv) > 1 else 50)
         info, doc = dict(ok=True, pages=r.pages, fixed=r.fixed_pages, read=r.read_pages, mended=r.mended, warnings=r.warnings), r.docx
     except CannotConvert as e: info = dict(ok=False, code=e.code, **e.info)
     except MemoryError: info = dict(ok=False, code="too_big")

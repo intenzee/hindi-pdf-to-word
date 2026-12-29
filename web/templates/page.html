@@ -15,23 +15,24 @@
 <body>
 <a class="skip" href="#main">{{ ui.skip }}</a>
 <header class="bar"><a class="brand" href="{{ home }}"><span aria-hidden="true">शु</span>{{ name }}</a>
-<nav aria-label="{{ ui.more }}">{% for href, label, here in nav %}<a href="{{ href }}"{% if here %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+<nav aria-label="{{ ui.more }}">{% for href, label, here, top in nav if top %}<a href="{{ href }}"{% if here %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 {% if both %}<a class="lang" lang="{{ 'en' if lang == 'hi' else 'hi' }}" hreflang="{{ 'en' if lang == 'hi' else 'hi' }}" href="{{ '/' + slug if lang == 'hi' else '/hi' + ('/' + slug if slug else '') }}">{{ ui.other }}</a>{% endif %}</header>
 <main id="main">
 <section class="top {{ tool or 'plain' }}"><div class="say"><h1>{{ c.h1 }}</h1><p class="lead">{{ c.lead }}</p>
 </div>
 {% if tool == 'pdf' %}
-<form id="pdf" class="tool" data-mb="{{ mb }}" novalidate><label class="drop" for="file"><strong>{{ ui.drop }}</strong><span class="btn">{{ ui.pick }}</span><input id="file" name="file" type="file" accept="application/pdf,.pdf"></label>
+<form id="pdf" class="tool" data-mb="{{ mb }}" novalidate><label class="drop" for="file"><strong>{{ ui.drop }}</strong><span class="btn">{{ ui.pick }}</span><input id="file" name="file" type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp"></label>
 <div class="state" hidden><p class="msg" role="status" aria-live="polite"></p><div class="work" hidden><i></i></div><ul class="notes"></ul><a class="btn save" hidden></a><button type="button" class="again" hidden>{{ ui.js.again }}</button></div>
 <p class="small" id="left">{{ ui.limits.format(mb=mb, pages=pages, free=free) }}</p><p class="small">{{ ui.privacy }}</p></form>
 {% elif tool == 'text' %}
-<form id="text" class="tool two"><label for="in">{{ ui.old }}</label><textarea id="in" rows="8" spellcheck="false" placeholder="{{ ui.paste }}"></textarea>
+<form id="text" class="tool two" data-to="{{ c.to or '' }}"><label for="in">{{ ui.old }}</label><textarea id="in" rows="8" spellcheck="false" placeholder="{{ ui.paste }}"></textarea>
 <label for="outt">{{ ui.new }}</label><textarea id="outt" rows="8" lang="hi" readonly placeholder="{{ ui.out }}"></textarea><button type="button" class="btn copy">{{ ui['copy'] }}</button><p class="msg small" role="status"></p></form>{% endif %}
+{% if tool %}<dl class="tally" hidden><div><dt>{{ ui.visitors }}</dt><dd id="visitors"></dd></div><div><dt>{{ ui.documents }}</dt><dd id="documents"></dd></div></dl>{% endif %}
 </section>
-{% if tool == 'pdf' %}<section class="same" aria-labelledby="same"><h2 id="same">{{ ui.seen }}</h2><div><figure class="no"><figcaption>{{ ui.before }}</figcaption><img src="/static/other.webp?v={{ v }}" width="1001" height="615" alt="{{ ui.alt1 }}"></figure><figure class="yes"><figcaption>{{ ui.after }}</figcaption><img src="/static/ours.webp?v={{ v }}" width="1001" height="615" alt="{{ ui.alt2 }}"></figure></div></section>{% endif %}
+{% if tool == 'pdf' %}{% set x = c.pair or dict(seen=ui.seen, before=ui.before, after=ui.after, alt1=ui.alt1, alt2=ui.alt2, one="other", two="ours", kind="no") %}<section class="same" aria-labelledby="same"><h2 id="same">{{ x.seen }}</h2><div><figure class="{{ x.kind }}"><figcaption>{{ x.before }}</figcaption><img src="/static/{{ x.one }}.webp?v={{ v }}" width="1001" height="615" alt="{{ x.alt1 }}"></figure><figure class="yes"><figcaption>{{ x.after }}</figcaption><img src="/static/{{ x.two }}.webp?v={{ v }}" width="1001" height="615" alt="{{ x.alt2 }}"></figure></div></section>{% endif %}
 <div class="read{% if tool %} short{% endif %}">{% for h, t in c.body %}<section><h2>{{ h }}</h2><p>{{ t }}</p></section>{% endfor %}
 {% if c.faq %}<section class="faq"><h2>{{ ui.faq }}</h2>{% for q, a in c.faq %}<details><summary>{{ q }}</summary><p>{{ a }}</p></details>{% endfor %}</section>{% endif %}
-<section class="more"><h2>{{ ui.more }}</h2><ul>{% for href, label, here in nav if not here %}<li><a href="{{ href }}">{{ label }}</a></li>{% endfor %}</ul></section></div>
+<section class="more"><h2>{{ ui.more }}</h2><ul>{% for href, label, here, top in nav if not here %}<li><a href="{{ href }}">{{ label }}</a></li>{% endfor %}</ul></section></div>
 </main>
 <footer><span>{{ ui.made }}</span><a href="/privacy">{{ ui.foot }}</a><a href="/terms">{{ ui.terms }}</a></footer>
 {% if tool %}<script type="application/json" id="words">{{ js|safe }}</script><script src="/static/site.js?v={{ v }}" defer></script>{% endif %}
