@@ -42,4 +42,14 @@ Do these in order:
 4. Ask 10 typists, clerks or coaching centres to try it. Whether they come back matters more than ranking.
 
 ## 4. Charge for it
-Not built yet. It needs a Razorpay account in your name, with KYC. Launch free first, see how many people hit the daily limit, then set a price. You will also need a refund policy and contact details on the site.
+Built, and off until these are set. Payment is direct UPI, with no gateway and no fee, so the owner confirms each one on `/owner`.
+
+| Setting | Meaning |
+|---|---|
+| `UPI_ID`, `UPI_NAME` | Where the money goes. Shown to buyers. Without them nothing is sold |
+| `OWNER_KEY` | Random, 20+ characters. Opens `/owner` |
+| `PAY_CONTACT` | E-mail for questions and refunds. Shown to buyers |
+| `PASS_PRICE`, `PASS_DAYS`, `PASS_PER_DAY` | 49, 30, 50 |
+
+A new pass works for one day. "Money received" extends it to the full time, "Not received" ends it.
+Vercel's free plan does not allow taking payments: move the site before switching this on.

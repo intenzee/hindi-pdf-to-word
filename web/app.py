@@ -7,7 +7,8 @@ from starlette.formparsers import MultiPartParser
 from engine.kruti import to_krutidev
 from engine.legacy import to_unicode
 from engine.photo import is_photo
-from .content import PAGES, UI, LEGAL
+from . import passes as P
+from .content import LEGAL, PAGES, PASS, UI
 from .quota import FREE, Quota
 from .tally import Tally
 
@@ -20,7 +21,8 @@ MultiPartParser.spool_max_size = (MAX_MB + 2) * 1024 * 1024  # uploads stay in m
 LIVE = SITE.startswith("https://"); SECRET = os.getenv("SECRET_KEY") or ""
 if LIVE and len(SECRET) < 16: raise RuntimeError("Set SECRET_KEY (16+ characters) before going live")
 quota = Quota(os.getenv("QUOTA_DB", ":memory:"), SECRET or secrets.token_hex(16)); busy = asyncio.Semaphore(int(os.getenv("WORKERS", "2"))); waiting = 0
-tally = Tally(os.getenv("KV_REST_API_URL"), os.getenv("KV_REST_API_TOKEN")); greeted = {}  # greeted: new visitors per network today, so nobody can pump the number up
+tally = Tally(os.getenv("KV_REST_API_URL"), os.getenv("KV_REST_API_TOKEN")); passes = P.Passes(tally._call); SELL = bool(P.UPI and P.PAYEE and tally.url); OWNER = os.getenv("OWNER_KEY", ""); tries = {}
+greeted = {}  # greeted: new visitors per network today, so nobody can pump the number up
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None); app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 view = Jinja2Templates(directory=HERE / "templates")
 VERSION = str(int(max(f.stat().st_mtime for f in (HERE / "static").iterdir())))
@@ -56,19 +58,79 @@ def remember(resp, vid, note=None):
         if v: resp.set_cookie(k, v, max_age=age, httponly=True, samesite="lax", secure=LIVE)
 
 
+def holder(req, use):
+    """use(code, today) for a visitor with a working pass, else None. A store that is down must not stop the free service."""
+    code = req.cookies.get("pass", "")
+    if not (SELL and code): return None
+    try: return use(code, P.day())
+    except Exception: return None
+
+
+def often(req, what, most):
+    """More than `most` tries today from one network?"""
+    day, _, net = quota._keys("", ip_of(req)); k = day, what, net
+    for old in [o for o in tries if o[0] != day]: tries.pop(old, None)
+    tries[k] = tries.get(k, 0) + 1; return tries[k] > most
+
+
+@app.get("/pass", response_class=HTMLResponse)
+@app.get("/hi/pass", response_class=HTMLResponse)
+def plans(req: Request):
+    if not SELL: return HTMLResponse(view.get_template("404.html").render(name=NAME, v=VERSION), 404)
+    lang = "hi" if req.url.path.startswith("/hi") else "en"; ref = secrets.token_hex(3).upper(); fill = dict(price=P.PRICE, days=P.DAYS, n=P.PER_DAY)
+    t = {k: v.format(**fill) if isinstance(v, str) else v for k, v in PASS[lang].items()}
+    return view.TemplateResponse(req, "plans.html", dict(name=NAME, v=VERSION, lang=lang, home="/hi" if lang == "hi" else "/", t=t, ref=ref, qr=P.qr(ref), link=P.link(ref), upi=P.UPI, payee=P.PAYEE, contact=P.CONTACT))
+
+
+@app.post("/api/pass")
+async def buy(req: Request):
+    if not SELL: return JSONResponse({"code": "failed"}, 404)
+    try: q = json.loads((await req.body())[:2000]); utr, ref, code = (str(q.get(k) or "") for k in ("utr", "ref", "code"))
+    except (ValueError, AttributeError): return JSONResponse({"code": "failed"}, 400)
+    if often(req, "code" if code else "utr", 20 if code else 5): return JSONResponse({"code": "often"}, 429)
+    try:
+        if not code:
+            if not re.fullmatch(r"\d{12}", utr): return JSONResponse({"code": "utr"}, 400)
+            code = await asyncio.to_thread(passes.claim, utr, re.sub("[^0-9A-F]", "", ref)[:6])
+            if not code: return JSONResponse({"code": "used"}, 409)
+        s = await asyncio.to_thread(passes.state, code)
+    except Exception: return JSONResponse({"code": "failed"}, 503)
+    if not s: return JSONResponse({"code": "unknown"}, 404)
+    r = JSONResponse({**s, "pass": code})
+    if s["state"] != "ended": r.set_cookie("pass", code, max_age=86400 * 400, httponly=True, samesite="lax", secure=LIVE)
+    return r
+
+
+@app.get("/owner", response_class=HTMLResponse)
+def owner(req: Request): return view.TemplateResponse(req, "owner.html", dict(v=VERSION)) if SELL and len(OWNER) >= 20 else HTMLResponse(view.get_template("404.html").render(name=NAME, v=VERSION), 404)
+
+
+@app.post("/api/owner")
+async def orders(req: Request):
+    if not (SELL and len(OWNER) >= 20): return JSONResponse({"code": "failed"}, 404)
+    if not secrets.compare_digest(req.headers.get("x-owner-key", "").encode(), OWNER.encode()):
+        often(req, "key", 0); await asyncio.sleep(1); return JSONResponse({"code": "key"}, 403)
+    try:
+        q = json.loads((await req.body())[:2000] or b"{}")
+        if q.get("code"): await asyncio.to_thread(passes.decide, str(q["code"]), q.get("ok") is True)
+        return {"orders": await asyncio.to_thread(passes.orders)}
+    except Exception: return JSONResponse({"code": "failed"}, 503)
+
+
 def url(slug, lang): return SITE + ("/hi" if lang == "hi" else "") + ("/" + slug if slug else "/" if lang == "en" else "")
 
 
 def show(req, slug, lang, status=200):
     p = PAGES.get(slug, LEGAL.get(slug)); c = p[lang] if lang in p else p["en"]
     faq = c.get("faq", [])
+    if not SELL: c = {**c, "body": [b for b in c["body"] if b[0] != "If you buy a pass"]}
     data = [{"@type": "WebSite", "name": NAME, "url": SITE + "/"}]
     if p.get("tool"): data.append({"@type": "WebApplication", "name": f"{NAME}: {c['h1']}", "url": url(slug, lang), "applicationCategory": "UtilitiesApplication", "operatingSystem": "Any", "inLanguage": lang, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "INR"}})
     if faq: data.append({"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faq]})
     ld = json.dumps({"@context": "https://schema.org", "@graph": data}, ensure_ascii=False).replace("<", "\\u003c")
     pre = "/hi" if lang == "hi" else ""
     return view.TemplateResponse(req, "page.html", dict(name=NAME, c=c, ui={**UI[lang], **c.get("ui", {})}, lang=lang, slug=slug, tool=p.get("tool"), ld=ld, canon=url(slug, lang), en=url(slug, "en"), hi=url(slug, "hi"), both="hi" in p,
-        pre=pre, home=pre or "/", nav=[(pre + "/" + s if s else pre or "/", PAGES[s][lang]["nav"], s == slug, PAGES[s].get("top", True)) for s in PAGES], site=SITE, verify=os.getenv("GOOGLE_VERIFY"), v=VERSION, free=FREE, mb=MAX_MB, pages=MAX_PAGES, js=json.dumps(UI[lang]["js"], ensure_ascii=False).replace("<", "\\u003c")), status_code=status)
+        pre=pre, home=pre or "/", nav=[(pre + "/" + s if s else pre or "/", PAGES[s][lang]["nav"], s == slug, PAGES[s].get("top", True)) for s in PAGES], site=SITE, verify=os.getenv("GOOGLE_VERIFY"), v=VERSION, free=FREE, mb=MAX_MB, pages=MAX_PAGES, sell=SELL and PASS[lang]["buy"].format(price=P.PRICE, days=P.DAYS), js=json.dumps(UI[lang]["js"], ensure_ascii=False).replace("<", "\\u003c")), status_code=status)
 
 
 @app.api_route("/google91e6bb2f288e2b61.html", methods=["GET", "HEAD"])  # proves to Google Search Console who owns the site; keep it
@@ -102,6 +164,8 @@ def sitemap():
 
 @app.get("/api/left")
 def left(req: Request):
+    n = holder(req, passes.left)
+    if n is not None: return {"left": n, "free": FREE, "pass": True}
     vid, used = visitor(req), req.cookies.get("used"); r = JSONResponse({"left": quota.left(vid or "new", ip_of(req), used), "free": FREE})
     if vid: remember(r, vid, quota.note(vid, used))
     return r
@@ -172,8 +236,8 @@ async def answer(req, file, data, vid):
     if b"%PDF" not in data[:1024] and not is_photo(data): return no("not_pdf", 415)
     if waiting >= 12: return no("busy", 503)
     # a browser without our cookie yet is counted against its network, so clearing cookies is not endless
-    ticket = quota.take(vid, ip, used)
-    if not ticket: return no("limit", 429)
+    today = P.day(); paid = await asyncio.to_thread(holder, req, passes.take); ticket = None if paid is not None else quota.take(vid, ip, used)
+    if paid is None and not ticket: return no("limit", 429)
     done = False; waiting += 1
     try:
         try: await asyncio.wait_for(busy.acquire(), QUEUE)
@@ -183,13 +247,14 @@ async def answer(req, file, data, vid):
         done = info["ok"]
     finally:
         waiting -= 1
-        if not done: quota.give_back(ticket)
+        if not done and ticket: quota.give_back(ticket)
+        elif not done: await asyncio.to_thread(holder, req, lambda code, _: passes.give_back(code, today))
     if not done: return no(info["code"], 422, pages=info.get("pages"), limit=MAX_PAGES)
     if "nocount" not in req.cookies: await asyncio.to_thread(tally.get, "documents")  # our own tests send this cookie
     base = re.sub(r"\.(pdf|jpe?g|png|webp)$", "", pathlib.PurePath(file.filename or "document.pdf").name, flags=re.I)[:80] or "document"
     r = StreamingResponse((doc[i:i + 65536] for i in range(0, len(doc), 65536)), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")  # in pieces: some hosts cap the size of an answer sent whole
     r.headers["Content-Disposition"] = "attachment; filename=\"converted.docx\"; filename*=UTF-8''" + urllib.parse.quote(base + ".docx")
-    r.headers["X-Report"] = json.dumps({"pages": info["pages"], "fixed": info["fixed"], "read": info["read"], "mended": info["mended"], "warnings": info["warnings"], "left": quota.left(vid, ip)})
+    r.headers["X-Report"] = json.dumps({"pages": info["pages"], "fixed": info["fixed"], "read": info["read"], "mended": info["mended"], "warnings": info["warnings"], "left": quota.left(vid, ip) if paid is None else paid})
     remember(r, vid, quota.note(vid)); return r
 
 

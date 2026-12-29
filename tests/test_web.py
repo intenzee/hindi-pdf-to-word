@@ -82,13 +82,18 @@ def test_google_can_check_the_owner(web):
 
 class Store:
     """Stands in for the Redis store"""
-    def __init__(self): self.n = {}
-    def __call__(self, *commands):
-        out = []
-        for c in commands:
-            if c[0] == "INCR": self.n[c[1]] = self.n.get(c[1], 0) + 1; out.append(self.n[c[1]])
-            else: out.append([str(self.n[k]) if k in self.n else None for k in c[1:]])
-        return out
+    def __init__(self): self.n, self.z = {}, {}
+    def __call__(self, *commands): return [getattr(self, c[0])(*c[1:]) for c in commands]
+    def INCR(self, k): self.n[k] = int(self.n.get(k, 0)) + 1; return self.n[k]
+    def DECR(self, k): self.n[k] = int(self.n.get(k, 0)) - 1; return self.n[k]
+    def EXPIRE(self, k, s): return 1
+    def GET(self, k): return None if k not in self.n else str(self.n[k])
+    def MGET(self, *ks): return [self.GET(k) for k in ks]
+    def SET(self, k, v, *o):
+        if "NX" in o and k in self.n: return None
+        self.n[k] = v; return "OK"
+    def ZADD(self, k, score, m): self.z.setdefault(k, {})[m] = score; return 1
+    def ZREVRANGE(self, k, a, b): return sorted(self.z.get(k, {}), key=self.z.get(k, {}).get, reverse=True)[a:b + 1]
 
 
 def test_totals_count_each_browser_once_and_each_finished_file(web, monkeypatch):
@@ -112,3 +117,40 @@ def test_scan_page_shows_a_scan_and_the_rest_do_not(web):
         h = web.get(lang + "/scanned-hindi-pdf-to-word").text; assert "scan-before.webp" in h and "scan-after.webp" in h and "other.webp" not in h
         assert "other.webp" in web.get(lang or "/").text
     for f in ("scan-before", "scan-after"): assert web.get(f"/static/{f}.webp").status_code == 200
+
+
+KEY = {"X-Owner-Key": "k" * 24}
+
+
+@pytest.fixture
+def shop(web, monkeypatch):
+    for k, v in dict(SELL=True, OWNER="k" * 24, passes=A.P.Passes(Store()), tries={}).items(): monkeypatch.setattr(A, k, v)
+    monkeypatch.setattr(A.P, "UPI", "test@bank"); monkeypatch.setattr(A.P, "PAYEE", "Test Name"); return web
+
+
+def test_nothing_is_sold_until_it_is_switched_on(web):
+    assert web.get("/pass").status_code == web.get("/owner").status_code == web.post("/api/pass", content="{}").status_code == web.post("/api/owner", content="{}").status_code == 404 and "/pass" not in web.get("/").text and "buy a pass" not in web.get("/privacy").text
+
+
+def test_pay_by_upi_convert_and_confirm(shop):
+    h = shop.get("/pass").text; assert "<svg" in h and "upi://pay?pa=test%40bank" in h and "am=49.00" in h and 'href="/pass"' in shop.get("/").text and shop.get("/hi/pass").status_code == 200
+    for bad in ("12345", "abcdefabcdef", ""): assert shop.post("/api/pass", json=dict(utr=bad)).status_code == 400
+    A.tries.clear(); r = shop.post("/api/pass", json=dict(utr="412345678901", ref="AB12CD")).json(); assert r["state"] == "new"
+    for n in (49, 48, 47, 46): assert json.loads(send(shop, "form.pdf").headers["x-report"])["left"] == n  # more than the 3 free ones
+    assert send(shop, "x.pdf", b"%PDF-1.4 junk").status_code == 422 and shop.get("/api/left").json() == {"left": 46, "free": 3, "pass": True}  # a failure costs nothing
+    assert TestClient(A.app).post("/api/pass", json=dict(utr="412345678901")).json()["code"] == "used"
+    phone = TestClient(A.app); assert phone.post("/api/pass", json=dict(code=r["pass"])).status_code == 200 and phone.get("/api/left").json()["left"] == 46
+    assert shop.post("/api/owner", json={}).status_code == 403 and shop.post("/api/owner", json={}, headers={"X-Owner-Key": "wrong"}).status_code == 403
+    o = shop.post("/api/owner", json={}, headers=KEY).json()["orders"]; assert [(x["utr"], x["ref"], x["state"]) for x in o] == [("412345678901", "AB12CD", "new")]
+    shop.post("/api/owner", json=dict(code=r["pass"], ok=True), headers=KEY); s = A.passes.state(r["pass"]); assert s["state"] == "paid" and 29 < (s["until"] - __import__("time").time()) / 86400 <= 30
+    shop.post("/api/owner", json=dict(code=r["pass"], ok=False), headers=KEY); assert shop.post("/api/pass", json=dict(code=r["pass"])).json()["state"] == "ended" and shop.get("/api/left").json()["left"] == 3
+
+
+def test_unconfirmed_pass_ends_after_a_day_and_guessing_is_limited(shop, monkeypatch):
+    code = shop.post("/api/pass", json=dict(utr="412345678902")).json()["pass"]; now = A.P.time.time(); monkeypatch.setattr(A.P.time, "time", lambda: now + 90000); assert A.passes.state(code)["state"] == "ended"
+    assert [TestClient(A.app).post("/api/pass", json=dict(code="0" * 16)).status_code for _ in range(21)][-1] == 429
+
+
+def test_store_down_still_leaves_the_free_service(shop, monkeypatch):
+    shop.post("/api/pass", json=dict(utr="412345678903")); monkeypatch.setattr(A.passes, "call", lambda *c: 1 / 0)
+    assert send(shop, "form.pdf").status_code == 200 and shop.post("/api/pass", json=dict(utr="412345678904")).status_code == 503

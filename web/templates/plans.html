@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="{{ lang }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>{{ t.h1 }} | {{ name }}</title><link rel="icon" href="/static/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/site.css?v={{ v }}"></head>
+<body><header class="bar"><a class="brand" href="{{ home }}"><span aria-hidden="true">शु</span>{{ name }}</a></header>
+<main id="main"><section class="top pdf"><div class="say"><h1>{{ t.h1 }}</h1><p class="lead">{{ t.lead }}</p></div>
+<form id="pay" class="tool" data-ref="{{ ref }}" data-words='{{ t.js|tojson }}'>
+<ol class="steps"><li><strong>{{ t.one }}</strong><div class="qr">{{ qr|safe }}</div><p><a class="btn" href="{{ link }}">{{ t.open }}</a></p><p class="small">{{ t.to }} <b>{{ payee }}</b> · {{ upi }}</p></li>
+<li><label for="utr"><strong>{{ t.two }}</strong></label><p class="small">{{ t.where }}</p><input id="utr" inputmode="numeric" autocomplete="off" maxlength="20" placeholder="412345678901"><button class="btn">{{ t.start }}</button></li></ol>
+<p class="msg" role="status" aria-live="polite"></p>
+<details><summary>{{ t.have }}</summary><input id="code" autocomplete="off" maxlength="16" aria-label="{{ t.have }}"><button type="button" class="btn" id="use">{{ t.use }}</button></details></form></section>
+<div class="read"><section><h2>{{ t.rules }}</h2><p>{{ t.refund }}{% if contact %} {{ t.ask }} {{ contact }}{% endif %}</p></section></div></main>
+<footer><span>Made by Tanmoy Roy</span><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer><script src="/static/pay.js?v={{ v }}" defer></script></body></html>
