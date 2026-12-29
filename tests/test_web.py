@@ -162,3 +162,7 @@ def test_wanting_more_is_counted_once_per_browser(web, monkeypatch):
     for _ in range(3): assert web.post("/api/want", content="{}").status_code == 200
     TestClient(A.app).post("/api/want", content="{}"); TestClient(A.app, cookies={"nocount": "1"}).post("/api/want", content="{}"); assert web.get("/api/want").json() == {"want": 2}
     monkeypatch.setattr(t, "_call", lambda *c: 1 / 0); assert TestClient(A.app).post("/api/want", content="{}").status_code == 503
+
+
+def test_every_page_links_to_the_maker(web):
+    for p in ["/", "/hi", "/privacy", "/nope"] + ["/" + s for s in PAGES if s]: assert 'Made by <a href="https://tanmayroy.vercel.app" rel="author">Tanmoy Roy</a>' in web.get(p).text

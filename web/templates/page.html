@@ -34,6 +34,6 @@
 {% if c.faq %}<section class="faq"><h2>{{ ui.faq }}</h2>{% for q, a in c.faq %}<details><summary>{{ q }}</summary><p>{{ a }}</p></details>{% endfor %}</section>{% endif %}
 <section class="more"><h2>{{ ui.more }}</h2><ul>{% for href, label, here, top in nav if not here %}<li><a href="{{ href }}">{{ label }}</a></li>{% endfor %}</ul></section></div>
 </main>
-<footer><span>{{ ui.made }}</span><a href="/privacy">{{ ui.foot }}</a><a href="/terms">{{ ui.terms }}</a></footer>
+<footer><span>Made by <a href="https://tanmayroy.vercel.app" rel="author">Tanmoy Roy</a></span><a href="/privacy">{{ ui.foot }}</a><a href="/terms">{{ ui.terms }}</a></footer>
 {% if tool %}<script type="application/json" id="words">{{ js|safe }}</script><script src="/static/site.js?v={{ v }}" defer></script>{% endif %}
 </body></html>
