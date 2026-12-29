@@ -105,3 +105,10 @@ def test_site_works_without_the_store(web, monkeypatch):
     assert A.Tally("", "").get("visitors") is None
     t = A.Tally("https://store", "x"); monkeypatch.setattr(t, "_call", lambda *c: 1 / 0); monkeypatch.setattr(A, "tally", t); monkeypatch.setattr(A, "greeted", {})
     assert web.post("/api/visit").json() == {} and send(web, "form.pdf").status_code == 200
+
+
+def test_scan_page_shows_a_scan_and_the_rest_do_not(web):
+    for lang in ("", "/hi"):
+        h = web.get(lang + "/scanned-hindi-pdf-to-word").text; assert "scan-before.webp" in h and "scan-after.webp" in h and "other.webp" not in h
+        assert "other.webp" in web.get(lang or "/").text
+    for f in ("scan-before", "scan-after"): assert web.get(f"/static/{f}.webp").status_code == 200
