@@ -184,6 +184,22 @@ def visit(req: Request):
     return r
 
 
+@app.post("/api/want")
+def want(req: Request):
+    """One click on "Want more than 3 a day?". Only a total is kept, one per browser."""
+    if "want" not in req.cookies and "nocount" not in req.cookies and tally.url and not often(req, "want", 20):
+        try: tally._call(["INCR", "total:want"])
+        except Exception: return JSONResponse({"code": "failed"}, 503)
+    r = JSONResponse({"ok": True}); r.set_cookie("want", "1", max_age=86400 * 365, httponly=True, samesite="lax", secure=LIVE); return r
+
+
+@app.get("/api/want")
+def wanted():
+    """How many people want more: for the owner to look at"""
+    try: return {"want": int(tally._call(["GET", "total:want"])[0] or 0)} if tally.url else {}
+    except Exception: return JSONResponse({"code": "failed"}, 503)
+
+
 @app.post("/api/text")
 async def text(req: Request):
     b = await req.body()
