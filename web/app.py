@@ -7,6 +7,7 @@ from starlette.formparsers import MultiPartParser
 from engine.legacy import to_unicode
 from .content import PAGES, UI, LEGAL
 from .quota import FREE, Quota
+from .tally import Tally
 
 HERE = pathlib.Path(__file__).parent
 NAME = os.getenv("SITE_NAME", "Hindi PDF to Word"); SITE = os.getenv("SITE_URL", "http://localhost:8000").rstrip("/")
@@ -17,6 +18,7 @@ MultiPartParser.spool_max_size = (MAX_MB + 2) * 1024 * 1024  # uploads stay in m
 LIVE = SITE.startswith("https://"); SECRET = os.getenv("SECRET_KEY") or ""
 if LIVE and len(SECRET) < 16: raise RuntimeError("Set SECRET_KEY (16+ characters) before going live")
 quota = Quota(os.getenv("QUOTA_DB", ":memory:"), SECRET or secrets.token_hex(16)); busy = asyncio.Semaphore(int(os.getenv("WORKERS", "2"))); waiting = 0
+tally = Tally(os.getenv("KV_REST_API_URL"), os.getenv("KV_REST_API_TOKEN")); greeted = {}  # greeted: new visitors per network today, so nobody can pump the number up
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None); app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 view = Jinja2Templates(directory=HERE / "templates")
 VERSION = str(int(max(f.stat().st_mtime for f in (HERE / "static").iterdir())))
@@ -67,6 +69,10 @@ def show(req, slug, lang, status=200):
         pre=pre, home=pre or "/", nav=[(pre + "/" + s if s else pre or "/", PAGES[s][lang]["nav"], s == slug) for s in PAGES], site=SITE, verify=os.getenv("GOOGLE_VERIFY"), v=VERSION, free=FREE, mb=MAX_MB, pages=MAX_PAGES, js=json.dumps(UI[lang]["js"], ensure_ascii=False).replace("<", "\\u003c")), status_code=status)
 
 
+@app.api_route("/google91e6bb2f288e2b61.html", methods=["GET", "HEAD"])  # proves to Google Search Console who owns the site; keep it
+def google(): return HTMLResponse("google-site-verification: google91e6bb2f288e2b61.html")
+
+
 @app.api_route("/healthz", methods=["GET", "HEAD"])
 def health():
     """ok, then how long this server has run and its memory, to see restarts and shortages"""
@@ -96,6 +102,19 @@ def sitemap():
 def left(req: Request):
     vid, used = visitor(req), req.cookies.get("used"); r = JSONResponse({"left": quota.left(vid or "new", ip_of(req), used), "free": FREE})
     if vid: remember(r, vid, quota.note(vid, used))
+    return r
+
+
+@app.post("/api/visit")
+def visit(req: Request):
+    """The totals. A browser is counted once: its cookie says only "1", nothing about who it is."""
+    new = not req.cookies.get("seen") and "nocount" not in req.cookies
+    if new:
+        day, _, net = quota._keys("", ip_of(req))
+        for k in [k for k in greeted if k[0] != day]: greeted.pop(k, None)
+        greeted[day, net] = greeted.get((day, net), 0) + 1; new = greeted[day, net] <= 50
+    r = JSONResponse(tally.get("visitors" if new else None) or {})
+    if "nocount" not in req.cookies: r.set_cookie("seen", "1", max_age=86400 * 365, httponly=True, samesite="lax", secure=LIVE)
     return r
 
 
@@ -164,6 +183,7 @@ async def answer(req, file, data, vid):
         waiting -= 1
         if not done: quota.give_back(ticket)
     if not done: return no(info["code"], 422, pages=info.get("pages"), limit=MAX_PAGES)
+    if "nocount" not in req.cookies: await asyncio.to_thread(tally.get, "documents")  # our own tests send this cookie
     base = re.sub(r"\.pdf$", "", pathlib.PurePath(file.filename or "document.pdf").name, flags=re.I)[:80] or "document"
     r = StreamingResponse((doc[i:i + 65536] for i in range(0, len(doc), 65536)), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")  # in pieces: some hosts cap the size of an answer sent whole
     r.headers["Content-Disposition"] = "attachment; filename=\"converted.docx\"; filename*=UTF-8''" + urllib.parse.quote(base + ".docx")
