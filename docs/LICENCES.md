@@ -12,3 +12,5 @@ No GPL or AGPL code and no non-commercial weights. Apple Vision is used only to 
 If the program is ever handed to customers (not only run on our server), keep the licence files that come with these packages.
 
 Rebuild the word list: `combine_tessdata -u hin.traineddata hin.` then `dawg2wordlist hin.lstm-unicharset hin.lstm-word-dawg hindi_words.txt`.
+
+- segno (QR code for UPI payments): BSD-3-Clause.
