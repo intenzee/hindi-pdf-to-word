@@ -57,6 +57,7 @@
     for (const t of ['dragover', 'drop']) document.addEventListener(t, e => e.preventDefault());
     pdf.addEventListener('dragover', () => drop.classList.add('over')); pdf.addEventListener('dragleave', () => drop.classList.remove('over'));
     pdf.addEventListener('drop', e => { drop.classList.remove('over'); send(e.dataTransfer.files[0]); });
+    const want = $('#want'); if (want) want.addEventListener('click', () => { want.disabled = true; fetch('/api/want', { method: 'POST', body: '{}' }).then(r => { if (!r.ok) throw 0; want.textContent = W.wanted; }).catch(() => { want.disabled = false; }); });
     fetch('/api/left').then(r => r.json()).then(d => { mine = !!d.pass; count(d.left); }).catch(() => {});
   }
   if (text) {

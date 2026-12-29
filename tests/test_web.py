@@ -154,3 +154,11 @@ def test_unconfirmed_pass_ends_after_a_day_and_guessing_is_limited(shop, monkeyp
 def test_store_down_still_leaves_the_free_service(shop, monkeypatch):
     shop.post("/api/pass", json=dict(utr="412345678903")); monkeypatch.setattr(A.passes, "call", lambda *c: 1 / 0)
     assert send(shop, "form.pdf").status_code == 200 and shop.post("/api/pass", json=dict(utr="412345678904")).status_code == 503
+
+
+def test_wanting_more_is_counted_once_per_browser(web, monkeypatch):
+    t = A.Tally("https://store", "x"); monkeypatch.setattr(t, "_call", Store()); monkeypatch.setattr(A, "tally", t); monkeypatch.setattr(A, "tries", {})
+    assert 'id="want"' in web.get("/").text and web.get("/api/want").json() == {"want": 0}
+    for _ in range(3): assert web.post("/api/want", content="{}").status_code == 200
+    TestClient(A.app).post("/api/want", content="{}"); TestClient(A.app, cookies={"nocount": "1"}).post("/api/want", content="{}"); assert web.get("/api/want").json() == {"want": 2}
+    monkeypatch.setattr(t, "_call", lambda *c: 1 / 0); assert TestClient(A.app).post("/api/want", content="{}").status_code == 503
