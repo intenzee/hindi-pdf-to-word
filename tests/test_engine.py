@@ -181,3 +181,31 @@ def test_header_wider_than_the_text_stays_on_one_line():
     b = Para([Line([Seg(70, 180, 50, 11, [Span("[2024:RJ-JP:31125]", 11)]), Seg(300, 310, 50, 11, [Span("6", 11)]), Seg(400, 520, 50, 11, [Span("[CW-11363/2024]", 11)])], 50)], y=50, pitch=16, base=70, edge=480, tabs=[230, 330])
     word._height(b, 410); assert b.n == 1 and not b.squeeze
     assert word._para(b, word.Out(docx.Document()), (0, 0), None, 6).right < -40
+
+
+def test_unicode_to_krutidev_and_back():
+    import re, unicodedata
+    from engine.kruti import to_krutidev as k
+    from engine.legacy import to_unicode as u
+    assert k("राष्ट्रीय विद्यालय, हृदय कर्मों एवम् (हिन्दी) में।") == "jk\"Vªh; fo|ky;] ân; deksZa ,oe~ ¼fgUnh½ esaA"
+    assert k("mail me at a.b@c.in पर") == "mail me at a.b@c.in ij"
+    words = [w for w in (S.parent.parent / "engine/hindi_words.txt").read_text("utf8").split() if re.fullmatch("[\u0904-\u094d\u0901\u0902]+", w)]
+    wrong = [w for w in words if u(k(w)) != unicodedata.normalize("NFC", w)]; assert len(words) > 10000 and len(wrong) < len(words) * .001, wrong[:20]
+
+
+def test_photo_becomes_one_a4_page():
+    from PIL import Image
+    from engine.photo import as_pdf, is_photo
+    import pypdfium2
+    for kind in ("JPEG", "PNG", "WEBP"):
+        b = io.BytesIO(); Image.new("RGB", (900, 1273), "white").save(b, kind); assert is_photo(b.getvalue())
+        w, h = pypdfium2.PdfDocument(as_pdf(b.getvalue()))[0].get_size(); assert abs(h - 842) < 3 and abs(w - 595) < 3
+    with pytest.raises(CannotConvert): as_pdf(b"\xff\xd8\xffjunk")
+
+
+def test_desk_around_a_photographed_page_is_cut_away():
+    from PIL import Image, ImageDraw
+    from engine.photo import sheet
+    desk = Image.new("RGB", (1500, 2000), (95, 75, 60)); ImageDraw.Draw(desk).polygon([(150, 120), (1330, 180), (1300, 1850), (110, 1790)], fill=(235, 235, 230)); page = sheet(desk)
+    assert min(page.convert("L").getdata()) > 200 and 1150 < page.width < 1230 and 1640 < page.height < 1700
+    whole = Image.new("RGB", (900, 1273), "white"); ImageDraw.Draw(whole).rectangle((100, 100, 800, 400), fill="black"); assert sheet(whole).size == whole.size

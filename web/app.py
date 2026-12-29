@@ -4,7 +4,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.formparsers import MultiPartParser
+from engine.kruti import to_krutidev
 from engine.legacy import to_unicode
+from engine.photo import is_photo
 from .content import PAGES, UI, LEGAL
 from .quota import FREE, Quota
 from .tally import Tally
@@ -65,8 +67,8 @@ def show(req, slug, lang, status=200):
     if faq: data.append({"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faq]})
     ld = json.dumps({"@context": "https://schema.org", "@graph": data}, ensure_ascii=False).replace("<", "\\u003c")
     pre = "/hi" if lang == "hi" else ""
-    return view.TemplateResponse(req, "page.html", dict(name=NAME, c=c, ui=UI[lang], lang=lang, slug=slug, tool=p.get("tool"), ld=ld, canon=url(slug, lang), en=url(slug, "en"), hi=url(slug, "hi"), both="hi" in p,
-        pre=pre, home=pre or "/", nav=[(pre + "/" + s if s else pre or "/", PAGES[s][lang]["nav"], s == slug) for s in PAGES], site=SITE, verify=os.getenv("GOOGLE_VERIFY"), v=VERSION, free=FREE, mb=MAX_MB, pages=MAX_PAGES, js=json.dumps(UI[lang]["js"], ensure_ascii=False).replace("<", "\\u003c")), status_code=status)
+    return view.TemplateResponse(req, "page.html", dict(name=NAME, c=c, ui={**UI[lang], **c.get("ui", {})}, lang=lang, slug=slug, tool=p.get("tool"), ld=ld, canon=url(slug, lang), en=url(slug, "en"), hi=url(slug, "hi"), both="hi" in p,
+        pre=pre, home=pre or "/", nav=[(pre + "/" + s if s else pre or "/", PAGES[s][lang]["nav"], s == slug, PAGES[s].get("top", True)) for s in PAGES], site=SITE, verify=os.getenv("GOOGLE_VERIFY"), v=VERSION, free=FREE, mb=MAX_MB, pages=MAX_PAGES, js=json.dumps(UI[lang]["js"], ensure_ascii=False).replace("<", "\\u003c")), status_code=status)
 
 
 @app.api_route("/google91e6bb2f288e2b61.html", methods=["GET", "HEAD"])  # proves to Google Search Console who owns the site; keep it
@@ -122,9 +124,9 @@ def visit(req: Request):
 async def text(req: Request):
     b = await req.body()
     if len(b) > 400_000: return JSONResponse({"code": "too_big"}, 413)
-    try: t = json.loads(b)["text"]; assert isinstance(t, str)
+    try: q = json.loads(b); t = q["text"]; assert isinstance(t, str)
     except (ValueError, KeyError, TypeError, AssertionError): return JSONResponse({"code": "failed"}, 400)
-    return {"text": "\n".join(map(to_unicode, t.replace("\r", "").split("\n")))}
+    return {"text": "\n".join(map(to_krutidev if q.get("to") == "krutidev" else to_unicode, t.replace("\r", "").split("\n")))}
 
 
 async def run(data):
@@ -167,7 +169,7 @@ async def answer(req, file, data, vid):
     ip = ip_of(req); used = req.cookies.get("used")
     def no(code, status, **x): r = JSONResponse({"code": code, **x}, status); remember(r, vid); return r
     if len(data) > MAX_MB * 1024 * 1024: return no("too_big", 413)
-    if b"%PDF" not in data[:1024]: return no("not_pdf", 415)
+    if b"%PDF" not in data[:1024] and not is_photo(data): return no("not_pdf", 415)
     if waiting >= 12: return no("busy", 503)
     # a browser without our cookie yet is counted against its network, so clearing cookies is not endless
     ticket = quota.take(vid, ip, used)
@@ -184,7 +186,7 @@ async def answer(req, file, data, vid):
         if not done: quota.give_back(ticket)
     if not done: return no(info["code"], 422, pages=info.get("pages"), limit=MAX_PAGES)
     if "nocount" not in req.cookies: await asyncio.to_thread(tally.get, "documents")  # our own tests send this cookie
-    base = re.sub(r"\.pdf$", "", pathlib.PurePath(file.filename or "document.pdf").name, flags=re.I)[:80] or "document"
+    base = re.sub(r"\.(pdf|jpe?g|png|webp)$", "", pathlib.PurePath(file.filename or "document.pdf").name, flags=re.I)[:80] or "document"
     r = StreamingResponse((doc[i:i + 65536] for i in range(0, len(doc), 65536)), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")  # in pieces: some hosts cap the size of an answer sent whole
     r.headers["Content-Disposition"] = "attachment; filename=\"converted.docx\"; filename*=UTF-8''" + urllib.parse.quote(base + ".docx")
     r.headers["X-Report"] = json.dumps({"pages": info["pages"], "fixed": info["fixed"], "read": info["read"], "mended": info["mended"], "warnings": info["warnings"], "left": quota.left(vid, ip)})
